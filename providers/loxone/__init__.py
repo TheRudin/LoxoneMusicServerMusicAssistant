@@ -526,8 +526,12 @@ class LoxonePlugin(PluginProvider):
             return max(0, min(100, int(gvol)))
         return fallback
 
-    def _get_item_cover_url(self, item: Any, size: int = 500) -> str:
-        """Resolves a reachable HTTP cover URL using Music Assistant's native metadata image proxy."""
+    def _get_item_cover_url(self, item: Any, size: int = 512) -> str:
+        """Resolves a reachable HTTP cover URL using Music Assistant's native metadata image proxy.
+
+        Note: Music Assistant 2.10's /imageproxy strictly allows only sizes
+        {0, 80, 160, 256, 512, 1024} (size=500 returns HTTP 400 Bad Request).
+        """
         if item is None:
             return ""
 

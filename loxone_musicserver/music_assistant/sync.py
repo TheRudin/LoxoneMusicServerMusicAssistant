@@ -68,7 +68,7 @@ class MusicAssistantZoneSync:
                 return path
             provider = str(img.get("provider") or "")
             if path and provider:
-                return f"{self.config.ma_url.rstrip('/')}/imageproxy?path={quote(path)}&provider={quote(provider)}&size=500"
+                return f"{self.config.ma_url.rstrip('/')}/imageproxy?path={quote(path)}&provider={quote(provider)}&size=512"
         raw_url = str(item.get("image_url") or "")
         if raw_url.startswith(("http://", "https://")):
             return raw_url

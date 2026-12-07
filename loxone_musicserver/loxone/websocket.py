@@ -195,9 +195,9 @@ class LoxoneWebSocketNotifier:
         snapshot_sent = False
         fallback_task: Optional[asyncio.Task[None]] = None
 
-        async def _send_zone_snapshot() -> None:
+        async def _send_zone_snapshot(force: bool = False) -> None:
             nonlocal snapshot_sent
-            if snapshot_sent or ws.closed:
+            if (snapshot_sent and not force) or ws.closed:
                 return
             snapshot_sent = True
             states = self.get_all_states()
@@ -249,6 +249,12 @@ class LoxoneWebSocketNotifier:
                             if fallback_task and not fallback_task.done():
                                 fallback_task.cancel()
                             await _send_zone_snapshot()
+                        elif server_name == "msHttp" and command.lower().strip("/") == "audio/cfg/ready":
+                            try:
+                                await ws.send_str(json.dumps({"hw_event": self._build_hw_events()}))
+                            except Exception:
+                                pass
+                            await _send_zone_snapshot(force=True)
                 elif msg.type == web.WSMsgType.ERROR:
                     logger.warning("WS connection error on %s: %s", server_name, ws.exception())
         finally:
@@ -371,14 +377,25 @@ class LoxoneWebSocketNotifier:
         self._schedule_broadcast(payload)
 
     async def _heartbeat_loop(self) -> None:
+        tick = 0
         while self._running:
             try:
                 await asyncio.sleep(10.0)
+                tick += 1
                 hw_payload = json.dumps({"hw_event": self._build_hw_events()})
+                zone_payloads: Optional[List[str]] = None
+                if tick % 6 == 0:
+                    zone_payloads = [
+                        json.dumps({"audio_event": [s.to_dict()]})
+                        for s in self.get_all_states()
+                    ]
                 for ws, srv in list(self.connections):
                     if srv == "msHttp":
                         try:
                             await ws.send_str(hw_payload)
+                            if zone_payloads:
+                                for zp in zone_payloads:
+                                    await ws.send_str(zp)
                         except Exception:
                             self.connections.discard((ws, srv))
             except asyncio.CancelledError:

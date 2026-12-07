@@ -1243,6 +1243,7 @@ class FavoriteHandlers:
             "type": FILE_TYPE_FOLDER,
             "audiopath": f"library:local:album:{aid}",
             "coverurl": cov,
+            "hasCover": bool(cov),
             "origin": "local",
             "nas": True,
         }
@@ -1259,6 +1260,7 @@ class FavoriteHandlers:
             "type": FILE_TYPE_FOLDER,
             "audiopath": f"library:local:artist:{arid}",
             "coverurl": cov,
+            "hasCover": bool(cov),
             "origin": "local",
             "nas": True,
         }
@@ -1275,6 +1277,7 @@ class FavoriteHandlers:
             "type": FILE_TYPE_FOLDER,
             "audiopath": f"library:local:playlist:{pid}",
             "coverurl": cov,
+            "hasCover": bool(cov),
             "items": int(playlist.get("totalitems") or 0),
             "origin": "local",
         }
@@ -1291,6 +1294,7 @@ class FavoriteHandlers:
             "type": FILE_TYPE_FOLDER,
             "audiopath": f"library:local:podcast:{pid}",
             "coverurl": cov,
+            "hasCover": bool(cov),
             "origin": "local",
         }
 
@@ -1308,6 +1312,7 @@ class FavoriteHandlers:
             "type": FILE_TYPE_FILE,
             "audiopath": ap,
             "coverurl": cov,
+            "hasCover": bool(cov),
             "duration": int(ab.get("duration") or 0),
             "origin": "local",
         }
@@ -1328,6 +1333,7 @@ class FavoriteHandlers:
             "type": FILE_TYPE_FILE,
             "audiopath": ap,
             "coverurl": cov,
+            "hasCover": bool(cov),
             "origin": "local",
         }
 

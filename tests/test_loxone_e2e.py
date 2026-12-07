@@ -218,7 +218,10 @@ class TestLoxoneApp173EndToEnd(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(root["getmediafolder_result"][0]["name"], "Music Assistant")
 
                 albums = await ws_cmd("audio/cfg/getmediafolder/ma:albums/0/50")
-                self.assertEqual(albums["getmediafolder_result"][0]["items"][0]["name"], "Greatest Hits")
+                alb_item = albums["getmediafolder_result"][0]["items"][0]
+                self.assertEqual(alb_item["name"], "Greatest Hits")
+                self.assertIn("size=512", alb_item["coverurl"])
+                self.assertTrue(alb_item["hasCover"])
 
                 tracks = await ws_cmd("audio/cfg/getmediafolder/ma:album:10/0/50")
                 trk_ap = tracks["getmediafolder_result"][0]["items"][0]["audiopath"]
@@ -298,6 +301,19 @@ class TestLoxoneApp173EndToEnd(unittest.IsolatedAsyncioTestCase):
                 i_resp = json.loads(await ms_ws.receive_str(timeout=3))
                 self.assertIn("secure_init_result", i_resp)
                 self.assertIn("jwt", i_resp["secure_init_result"])
+
+                # audio/cfg/ready must immediately re-push hw_event + full audio_event snapshot
+                await ms_ws.send_str("audio/cfg/ready")
+                r_resp = json.loads(await ms_ws.receive_str(timeout=3))
+                self.assertIn("ready_result", r_resp)
+                post_ready_hw = json.loads(await ms_ws.receive_str(timeout=3))
+                self.assertIn("hw_event", post_ready_hw)
+                post_ready_zones = {}
+                for _ in range(2):
+                    raw = json.loads(await ms_ws.receive_str(timeout=3))
+                    self.assertIn("audio_event", raw)
+                    post_ready_zones[raw["audio_event"][0]["playerid"]] = raw["audio_event"][0]
+                self.assertEqual(set(post_ready_zones.keys()), {1, 2})
 
 
 if __name__ == "__main__":
