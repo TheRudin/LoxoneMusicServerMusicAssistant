@@ -16,7 +16,7 @@ EventCallback = Callable[[Dict[str, Any]], None]
 
 
 class MusicAssistantClient:
-    """Minimal, robust WebSocket RPC client for Music Assistant 2.x."""
+    """Robust WebSocket RPC client for Music Assistant 2.x."""
 
     def __init__(
         self,
@@ -65,10 +65,8 @@ class MusicAssistantClient:
             self._running = True
             self._reader_task = asyncio.create_task(self._reader_loop())
 
-            # Wait for banner message
             await asyncio.sleep(0.1)
 
-            # Authenticate if password or token is present
             if self.token:
                 await self._authenticate_with_token(self.token)
             elif self.username and self.password:
@@ -76,21 +74,16 @@ class MusicAssistantClient:
             else:
                 self.authenticated = True
 
-            logger.info("Successfully connected to Music Assistant (Server: %s)", self.server_info.get("name", "MA"))
+            logger.info("Connected to Music Assistant (%s)", self.server_info.get("name", "MA"))
             return True
         except Exception as exc:
             logger.error("Failed to connect to Music Assistant: %s", exc)
             return False
 
     async def _authenticate_with_credentials(self, user: str, pwd: str) -> None:
-        """Performs auth/login and validates the session."""
         login_res = await self.rpc(
             "auth/login",
-            {
-                "username": user,
-                "password": pwd,
-                "device_name": "Loxone Bridge",
-            },
+            {"username": user, "password": pwd, "device_name": "Loxone Bridge"},
         )
         if isinstance(login_res, dict) and "access_token" in login_res:
             self.token = login_res["access_token"]
@@ -99,7 +92,6 @@ class MusicAssistantClient:
             raise RuntimeError(f"Login failed: {login_res}")
 
     async def _authenticate_with_token(self, token: str) -> None:
-        """Sends auth command with bearer token."""
         auth_res = await self.rpc("auth", {"token": token})
         self.authenticated = True
         logger.debug("Music Assistant authentication successful: %s", auth_res)
@@ -126,7 +118,6 @@ class MusicAssistantClient:
             self._pending.pop(msg_id_str, None)
 
     async def _reader_loop(self) -> None:
-        """Reads incoming frames, resolves pending RPC futures, and dispatches events."""
         assert self._ws is not None
         try:
             async for msg in self._ws:
@@ -136,22 +127,23 @@ class MusicAssistantClient:
                     except Exception:
                         continue
 
-                    # Server initial banner
                     if "server_id" in data and "message_id" not in data:
                         self.server_info = data
                         continue
 
-                    # Handle command response
                     msg_id = str(data.get("message_id", ""))
                     if msg_id and msg_id in self._pending:
                         fut = self._pending[msg_id]
                         if "error_code" in data:
-                            err_msg = data.get("details") or data.get("error_message") or f"RPC error {data.get('error_code')}"
+                            err_msg = (
+                                data.get("details")
+                                or data.get("error_message")
+                                or f"RPC error {data.get('error_code')}"
+                            )
                             fut.set_exception(RuntimeError(err_msg))
                         else:
                             fut.set_result(data.get("result", data))
 
-                    # Handle event broadcast
                     if "event" in data:
                         for handler in self._event_handlers:
                             try:
@@ -162,70 +154,116 @@ class MusicAssistantClient:
                 elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
                     break
         except Exception as exc:
-            logger.warning("MA WebSocket reader encountered exception: %s", exc)
+            logger.warning("MA WebSocket reader exception: %s", exc)
         finally:
             logger.info("MA WebSocket connection closed")
             self._running = False
-            # Cancel all pending futures
             for fut in self._pending.values():
                 if not fut.done():
                     fut.set_exception(ConnectionError("Connection closed"))
             self._pending.clear()
 
-    # --- High Level Music Assistant Commands ---
+    # --- High-level Music Assistant RPC Commands ---
 
     async def get_players(self) -> List[Dict[str, Any]]:
-        """Retrieves all players from Music Assistant."""
         res = await self.rpc("players/all")
         return res if isinstance(res, list) else []
 
     async def get_player_queues(self) -> List[Dict[str, Any]]:
-        """Retrieves all player queues."""
         res = await self.rpc("player_queues/all")
         return res if isinstance(res, list) else []
 
     async def player_cmd(self, player_id: str, cmd: str, args: Optional[Dict[str, Any]] = None) -> Any:
-        """Executes a player command (e.g. play, pause, stop, volume_set)."""
         full_args: Dict[str, Any] = {"player_id": player_id}
         if args:
             full_args.update(args)
         return await self.rpc(f"players/cmd/{cmd}", full_args)
 
     async def queue_cmd(self, queue_id: str, cmd: str, args: Optional[Dict[str, Any]] = None) -> Any:
-        """Executes a queue command."""
         full_args: Dict[str, Any] = {"queue_id": queue_id}
         if args:
             full_args.update(args)
-        return await self.rpc(f"player_queues/cmd/{cmd}", full_args)
+        return await self.rpc(f"player_queues/{cmd}", full_args)
 
-    async def play_media(self, queue_id: str, media: str, option: str = "play") -> Any:
-        """Plays media item in player queue."""
-        return await self.rpc(
-            "player_queues/play_media",
-            {
-                "queue_id": queue_id,
-                "media": media,
-                "option": option,
-            },
-        )
+    async def play_media(
+        self,
+        queue_id: str,
+        media: str,
+        option: str = "replace",
+        start_item: Optional[str] = None,
+        shuffle: Optional[bool] = None,
+    ) -> Any:
+        args: Dict[str, Any] = {
+            "queue_id": queue_id,
+            "media": media,
+            "option": option,
+        }
+        if start_item:
+            args["start_item"] = start_item
+        if shuffle is not None:
+            args["shuffle"] = shuffle
+        return await self.rpc("player_queues/play_media", args)
 
     async def get_queue_items(self, queue_id: str, limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
-        """Gets items in queue."""
         res = await self.rpc("player_queues/items", {"queue_id": queue_id, "limit": limit, "offset": offset})
         return res if isinstance(res, list) else []
 
-    async def get_radios(self) -> List[Dict[str, Any]]:
-        """Gets radio stations from library."""
-        res = await self.rpc("music/radios/library_items")
+    async def get_radios(self, limit: int = 500, offset: int = 0) -> List[Dict[str, Any]]:
+        res = await self.rpc("music/radios/library_items", {"limit": limit, "offset": offset})
         return res if isinstance(res, list) else []
 
     async def get_playlists(self, limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
-        """Gets playlists from library."""
         res = await self.rpc("music/playlists/library_items", {"limit": limit, "offset": offset})
         return res if isinstance(res, list) else []
 
+    async def get_albums(self, limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
+        res = await self.rpc("music/albums/library_items", {"limit": limit, "offset": offset})
+        return res if isinstance(res, list) else []
+
+    async def get_artists(self, limit: int = 50, offset: int = 0) -> List[Dict[str, Any]]:
+        res = await self.rpc("music/artists/library_items", {"limit": limit, "offset": offset})
+        return res if isinstance(res, list) else []
+
+    async def get_tracks(self, limit: int = 50, offset: int = 0, favorite: Optional[bool] = None) -> List[Dict[str, Any]]:
+        args: Dict[str, Any] = {"limit": limit, "offset": offset}
+        if favorite is not None:
+            args["favorite"] = favorite
+        res = await self.rpc("music/tracks/library_items", args)
+        return res if isinstance(res, list) else []
+
+    async def get_album_tracks(self, album_id: str) -> List[Dict[str, Any]]:
+        res = await self.rpc(
+            "music/albums/album_tracks",
+            {"item_id": album_id, "provider_instance_id_or_domain": "library"},
+        )
+        return res if isinstance(res, list) else []
+
+    async def get_artist_albums(self, artist_id: str) -> List[Dict[str, Any]]:
+        res = await self.rpc(
+            "music/artists/artist_albums",
+            {"item_id": artist_id, "provider_instance_id_or_domain": "library"},
+        )
+        return res if isinstance(res, list) else []
+
+    async def get_artist_tracks(self, artist_id: str) -> List[Dict[str, Any]]:
+        res = await self.rpc(
+            "music/artists/artist_tracks",
+            {"item_id": artist_id, "provider_instance_id_or_domain": "library"},
+        )
+        return res if isinstance(res, list) else []
+
+    async def get_playlist_tracks(self, playlist_id: str) -> List[Dict[str, Any]]:
+        res = await self.rpc(
+            "music/playlists/playlist_tracks",
+            {"item_id": playlist_id, "provider_instance_id_or_domain": "library"},
+        )
+        return res if isinstance(res, list) else []
+
+    async def search(self, query: str, limit: int = 20) -> Dict[str, Any]:
+        res = await self.rpc("music/search", {"search_query": query, "limit": limit})
+        return res if isinstance(res, dict) else {}
+
     async def close(self) -> None:
-        """Closes connection."""
         self._running = False
         if self._ws:
             await self._ws.close()

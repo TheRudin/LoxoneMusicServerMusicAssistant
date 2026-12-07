@@ -16,6 +16,26 @@ from .responses import serialize_result
 
 logger = logging.getLogger("loxone.websocket")
 
+_AUDIOPATH_PREFIXES = (
+    "library://",
+    "library:",
+    "spotify:",
+    "spotify@",
+    "http://",
+    "https://",
+    "ma:",
+    "radio:",
+    "playlist:",
+    "album:",
+    "artist:",
+    "track:",
+)
+
+
+def _looks_like_audiopath(value: str) -> bool:
+    low = (value or "").strip().lower()
+    return any(low.startswith(p) for p in _AUDIOPATH_PREFIXES)
+
 
 @dataclass
 class LoxoneZoneState:
@@ -23,7 +43,7 @@ class LoxoneZoneState:
 
     playerid: int
     name: str
-    power: str = "on"  # "on" | "off"
+    power: str = "on"  # "on" | "off" | "offline"
     mode: str = "stop"  # "play" | "pause" | "stop"
     clientState: str = "on"  # "on" | "off"
     time: int = 0
@@ -45,11 +65,28 @@ class LoxoneZoneState:
     mastervolume: int = 0
     qindex: int = 0
     parent: Optional[Dict[str, Any]] = None
+    qid: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)
-        if not d["title"] and d["name"]:
+        # Never expose raw URIs/audiopaths as human-readable title or station
+        if (not d["title"] or _looks_like_audiopath(d["title"])) and d["name"]:
             d["title"] = d["name"]
+        if d["station"] and _looks_like_audiopath(d["station"]):
+            d["station"] = ""
+        # Clamp volume and numeric fields for strict Zod validation
+        d["volume"] = max(0, min(100, int(d.get("volume") or 0)))
+        d["time"] = max(0, int(d.get("time") or 0))
+        d["duration"] = max(0, int(d.get("duration") or 0))
+        d["qindex"] = max(0, int(d.get("qindex") or 0))
+        d["plrepeat"] = d["plrepeat"] if d["plrepeat"] in (0, 1, 3) else 0
+        d["plshuffle"] = 1 if d.get("plshuffle") else 0
+        if d["mode"] not in ("play", "pause", "stop", "resume"):
+            d["mode"] = "stop"
+        if d["power"] not in ("on", "off", "offline", "starting", "rebooting", "updating"):
+            d["power"] = "off"
+        if d.get("qid") is None:
+            d.pop("qid", None)
         return d
 
 
@@ -80,14 +117,14 @@ class LoxoneWebSocketNotifier:
             "proto": proto,
             "command": trimmed,
         })
-        if len(self.recent_commands) > 30:
-            self.recent_commands = self.recent_commands[-30:]
+        if len(self.recent_commands) > 40:
+            self.recent_commands = self.recent_commands[-40:]
 
     def get_connection_info(self) -> List[Dict[str, Any]]:
         """Returns details on currently connected WebSocket clients."""
         res = []
         for ws, srv in list(self.connections):
-            res.append({"server": srv, "closed": ws.closed})
+            res.append({"server": srv, "closed": bool(ws.closed)})
         return res
 
     def get_recent_commands(self) -> List[Dict[str, Any]]:
@@ -137,12 +174,11 @@ class LoxoneWebSocketNotifier:
 
     async def handle_connection(self, request: web.Request, server_name: str) -> web.WebSocketResponse:
         """Upgrades HTTP connection to WebSocket and registers the client."""
-        # Support requested subprotocols (specifically 'miniserver' requested by Loxone Miniserver)
         requested_proto = request.headers.get("Sec-WebSocket-Protocol")
         protocols: tuple[str, ...] = (
-            tuple(p.strip() for p in requested_proto.split(","))
+            tuple(p.strip() for p in requested_proto.split(",") if p.strip())
             if requested_proto
-            else ("miniserver",)
+            else ("remotecontrol", "miniserver")
         )
         ws = web.WebSocketResponse(heartbeat=None, protocols=protocols)
         await ws.prepare(request)
@@ -157,7 +193,7 @@ class LoxoneWebSocketNotifier:
         )
 
         try:
-            # 1. Send identification string
+            # 1. Send identification string immediately
             greeting = self.config.get_identification(server_name)
             await ws.send_str(greeting)
 
@@ -167,11 +203,13 @@ class LoxoneWebSocketNotifier:
                 await ws.send_str(hw_payload)
 
             # 3. Send current state of all zones on connect
-            for state in self.get_all_states():
-                try:
-                    await ws.send_str(json.dumps({"audio_event": [state.to_dict()]}))
-                except Exception:
-                    break
+            states = self.get_all_states()
+            if states:
+                for state in states:
+                    try:
+                        await ws.send_str(json.dumps({"audio_event": [state.to_dict()]}))
+                    except Exception:
+                        break
 
             # 4. Listen for incoming messages and execute commands via router
             async for msg in ws:
@@ -187,7 +225,8 @@ class LoxoneWebSocketNotifier:
                             await ws.send_str(response_text)
                         except Exception as exc:
                             logger.warning("Error processing WS command '%s': %s", command, exc)
-                            await ws.send_str("")
+                            err_payload = json.dumps({"command": command, "error": str(exc)})
+                            await ws.send_str(err_payload)
                 elif msg.type == web.WSMsgType.ERROR:
                     logger.warning("WS connection error on %s: %s", server_name, ws.exception())
         finally:
@@ -196,9 +235,19 @@ class LoxoneWebSocketNotifier:
 
         return ws
 
+    def _schedule_broadcast(self, message: str) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self.broadcast_message(message))
+        except RuntimeError:
+            pass
+
     async def broadcast_message(self, message: str) -> None:
         """Broadcasts a raw JSON string to all open WebSocket connections."""
         for ws, srv in list(self.connections):
+            if ws.closed:
+                self.connections.discard((ws, srv))
+                continue
             try:
                 await ws.send_str(message)
             except Exception as exc:
@@ -208,7 +257,7 @@ class LoxoneWebSocketNotifier:
     def notify_zone_state_changed(self, state: LoxoneZoneState) -> None:
         """Broadcasts an updated zone state to all clients."""
         payload = json.dumps({"audio_event": [state.to_dict()]})
-        asyncio.create_task(self.broadcast_message(payload))
+        self._schedule_broadcast(payload)
 
     def notify_queue_updated(self, zone_id: int, queue_size: int) -> None:
         """Broadcasts audio_queue_event."""
@@ -216,14 +265,14 @@ class LoxoneWebSocketNotifier:
             {
                 "audio_queue_event": [
                     {
-                        "playerid": zone_id,
-                        "queuesize": queue_size,
+                        "playerid": int(zone_id),
+                        "queuesize": int(queue_size),
                         "restrictions": 1,
                     }
                 ]
             }
         )
-        asyncio.create_task(self.broadcast_message(payload))
+        self._schedule_broadcast(payload)
 
     def notify_room_favorites_changed(self, zone_id: int, count: int) -> None:
         """Broadcasts roomfavchanged_event."""
@@ -231,13 +280,71 @@ class LoxoneWebSocketNotifier:
             {
                 "roomfavchanged_event": [
                     {
-                        "playerid": zone_id,
-                        "count": count,
+                        "playerid": int(zone_id),
+                        "count": int(count),
                     }
                 ]
             }
         )
-        asyncio.create_task(self.broadcast_message(payload))
+        self._schedule_broadcast(payload)
+
+    def notify_recently_played_changed(self, zone_id: int, ts: Optional[int] = None) -> None:
+        """Broadcasts recentlyplayedchanged_event."""
+        payload = json.dumps(
+            {
+                "recentlyplayedchanged_event": [
+                    {
+                        "playerid": int(zone_id),
+                        "ts": int(ts if ts is not None else time.time()),
+                    }
+                ]
+            }
+        )
+        self._schedule_broadcast(payload)
+
+    def notify_global_search_result(
+        self,
+        result_payload: Dict[str, Any],
+        search_type: str,
+        unique: str,
+    ) -> None:
+        """Broadcasts an unsolicited globalsearch_result ticket (type: local | tunein | spotify)."""
+        payload = json.dumps(
+            {
+                "globalsearch_result": result_payload,
+                "type": search_type,
+                "unique": unique,
+            }
+        )
+        self._schedule_broadcast(payload)
+
+    def notify_custom_url_changed(self, action: str, station_id: str) -> None:
+        """Broadcasts customurl_changed_event (object shape per Loxone 17.3 schema)."""
+        payload = json.dumps(
+            {
+                "customurl_changed_event": {
+                    "action": action,
+                    "id": str(station_id),
+                }
+            }
+        )
+        self._schedule_broadcast(payload)
+
+    def notify_service_changed(self) -> None:
+        """Broadcasts service_changed_event (object shape per Loxone 17.3 schema)."""
+        payload = json.dumps(
+            {
+                "service_changed_event": {
+                    "action": "serviceschanged",
+                }
+            }
+        )
+        self._schedule_broadcast(payload)
+
+    def notify_restart(self) -> None:
+        """Broadcasts restart_event (boolean per Loxone 17.3 schema)."""
+        payload = json.dumps({"restart_event": True})
+        self._schedule_broadcast(payload)
 
     async def _heartbeat_loop(self) -> None:
         while self._running:

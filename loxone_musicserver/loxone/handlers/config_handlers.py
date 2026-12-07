@@ -360,7 +360,10 @@ class ConfigHandlers:
         logger.info("Restart requested by Miniserver")
         if self.notifier:
             try:
-                await self.notifier.broadcast_message(json.dumps({"restart_event": []}))
+                if hasattr(self.notifier, "notify_restart"):
+                    self.notifier.notify_restart()
+                else:
+                    await self.notifier.broadcast_message(json.dumps({"restart_event": True}))
             except Exception as exc:
                 logger.debug("Failed to broadcast restart_event: %s", exc)
 
@@ -369,7 +372,7 @@ class ConfigHandlers:
             await self.notify_miniserver_startup()
 
         asyncio.create_task(_delayed_ping())
-        return build_response(command, "restart", True)
+        return build_response(command, "restart", "restart")
 
     async def trigger_startup(self, command: str, payload: Optional[bytes] = None, match: Optional[Match[str]] = None) -> CommandResult:
         """Manually trigger devicestartup ping to Miniserver."""
@@ -423,3 +426,13 @@ class ConfigHandlers:
     async def get_all(self, command: str, payload: Optional[bytes] = None, match: Optional[Match[str]] = None) -> CommandResult:
         """Returns general audio configuration."""
         return build_response(command, "all", {"success": True})
+
+    def make_setting_ack(self, name: str) -> Callable[[str, Optional[bytes], Optional[Match[str]]], Any]:
+        """Creates an acknowledged setting handler for Miniserver config commands."""
+        async def _handler(
+            command: str,
+            payload: Optional[bytes] = None,
+            match: Optional[Match[str]] = None,
+        ) -> CommandResult:
+            return build_response(command, name, {"success": True})
+        return _handler

@@ -52,7 +52,7 @@ def serialize_result(result: CommandResult) -> str:
     if result.raw:
         if isinstance(result.payload, str):
             return result.payload
-        return json.dumps(result.payload, indent=2)
+        return json.dumps(result.payload, indent=2, default=str)
 
     return json.dumps(
         {
@@ -60,4 +60,5 @@ def serialize_result(result: CommandResult) -> str:
             "command": result.command,
         },
         indent=2,
+        default=str,
     )

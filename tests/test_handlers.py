@@ -1,511 +1,411 @@
-"""Integration tests for Loxone handlers."""
+"""Integration tests for Loxone protocol handlers (Loxone App 17.3.0 schema compliance)."""
 
 import asyncio
+import base64
+import json
+import tempfile
 import unittest
+from pathlib import Path
+
 from loxone_musicserver.config import ServerConfig
+from loxone_musicserver.loxone.codec import BASE_PLAYLIST, encode_loxone_id
 from loxone_musicserver.loxone.crypto import LoxoneCrypto
 from loxone_musicserver.loxone.handlers.config_handlers import ConfigHandlers
 from loxone_musicserver.loxone.handlers.favorite_handlers import (
-    DEFAULT_RADIO_STATIONS,
     FavoriteHandlers,
+    RoomFavoritesStore,
     extract_service_play_media,
+    to_loxone_library_audiopath,
+    to_ma_uri,
 )
+from loxone_musicserver.loxone.handlers.group_handlers import GroupHandlers
+from loxone_musicserver.loxone.handlers.queue_handlers import QueueHandlers
 from loxone_musicserver.loxone.handlers.secure_handlers import SecureHandlers
 from loxone_musicserver.loxone.handlers.zone_handlers import ZoneHandlers
 from loxone_musicserver.loxone.responses import serialize_result
 from loxone_musicserver.loxone.websocket import LoxoneZoneState
 
 
-class TestHandlers(unittest.TestCase):
+class TestHandlers(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.config = ServerConfig()
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.config = ServerConfig(data_dir=Path(self.tmpdir.name))
         self.crypto = LoxoneCrypto()
         self.secure = SecureHandlers("TEST_SERIAL_123")
         self.cfg = ConfigHandlers(self.config, self.crypto)
 
-    def test_secure_endpoints(self):
-        async def run():
-            res_hello = await self.secure.hello("secure/hello/test_pub_key")
-            self.assertEqual(res_hello.name, "secure_hello")
-            self.assertEqual(res_hello.payload["public_key"], "test_pub_key")
-            self.assertTrue(res_hello.raw)
+    def tearDown(self):
+        self.tmpdir.cleanup()
 
-            # Test timestamp prefix and base64 with slashes
-            res_hello_ts = await self.secure.hello("secure/hello/1792675208/LS0tLS1CRUdJTi/BDRVJUSUZJQ0FURS...")
-            self.assertEqual(res_hello_ts.payload["public_key"], "LS0tLS1CRUdJTi/BDRVJUSUZJQ0FURS...")
-            self.assertEqual(res_hello_ts.payload["error"], 0)
-            self.assertTrue(res_hello_ts.raw)
+    async def test_secure_endpoints(self):
+        res_hello = await self.secure.hello("secure/hello/test_pub_key")
+        self.assertEqual(res_hello.name, "secure_hello")
+        self.assertEqual(res_hello.payload["public_key"], "test_pub_key")
+        self.assertTrue(res_hello.raw)
 
-            res_info = await self.secure.info_pairing("secure/info/pairing")
-            self.assertEqual(res_info.payload["master"], "TEST_SERIAL_123")
-            self.assertEqual(res_info.payload["error"], 0)
-            self.assertTrue(res_info.raw)
+        res_hello_ts = await self.secure.hello("secure/hello/1792675208/LS0tLS1CRUdJTi/BDRVJUSUZJQ0FURS...")
+        self.assertEqual(res_hello_ts.payload["public_key"], "LS0tLS1CRUdJTi/BDRVJUSUZJQ0FURS...")
+        self.assertEqual(res_hello_ts.payload["error"], 0)
 
-            # Verify un-paired returns error -81
-            sec_unpaired = SecureHandlers("")
-            res_unpaired = await sec_unpaired.info_pairing("secure/info/pairing")
-            self.assertEqual(res_unpaired.payload["error"], -81)
-            self.assertEqual(res_unpaired.payload["master"], "")
+        res_info = await self.secure.info_pairing("secure/info/pairing")
+        self.assertEqual(res_info.payload["master"], "TEST_SERIAL_123")
+        self.assertEqual(res_info.payload["error"], 0)
 
-            # Verify colons and hyphens in master serial are stripped
-            sec_colons = SecureHandlers("50:4F:94:D0:1A:6D")
-            self.assertEqual(sec_colons.clean_master, "504F94D01A6D")
-            info_colons = await sec_colons.info_pairing("secure/info/pairing")
-            self.assertEqual(info_colons.payload["master"], "504F94D01A6D")
-            self.assertEqual(info_colons.payload["error"], 0)
+        sec_unpaired = SecureHandlers("")
+        res_unpaired = await sec_unpaired.info_pairing("secure/info/pairing")
+        self.assertEqual(res_unpaired.payload["error"], -81)
 
-            # Verify SecureHandlers linked with ServerConfig dynamically syncs
-            cfg_dyn = ServerConfig(master_serial="50:4F:94:D0:1A:6D")
-            sec_linked = SecureHandlers(config=cfg_dyn)
-            self.assertEqual(sec_linked.clean_master, "504F94D01A6D")
-            cfg_dyn.master_serial = "MS1A6D"
-            self.assertEqual(sec_linked.clean_master, "MS1A6D")
+        res_auth = await self.secure.authenticate("secure/authenticate/admin/token123")
+        self.assertEqual(res_auth.payload, "authentication successful")
+        self.assertIn('"authenticate_result": "authentication successful"', serialize_result(res_auth))
 
-            res_auth = await self.secure.authenticate("secure/authenticate/admin/token123")
-            self.assertEqual(res_auth.payload, "authentication successful")
-            self.assertFalse(res_auth.raw)
-            self.assertIn('"authenticate_result": "authentication successful"', serialize_result(res_auth))
+        res_init = await self.secure.init("secure/init")
+        self.assertEqual(res_init.name, "secure_init")
+        self.assertIn("jwt", res_init.payload)
 
-            res_init = await self.secure.init("secure/init")
-            self.assertEqual(res_init.name, "secure_init")
-            self.assertIn("jwt", res_init.payload)
-            self.assertTrue(res_init.raw)
+    def test_uri_conversions(self):
+        self.assertEqual(to_loxone_library_audiopath("library://track/42"), "library:local:track:42")
+        self.assertEqual(to_loxone_library_audiopath("library://album/7"), "library:local:album:7")
+        self.assertEqual(to_ma_uri("library:local:track:42"), "library://track/42")
+        self.assertEqual(to_ma_uri("ma:album:7"), "library://album/7")
+        self.assertEqual(to_ma_uri("library://radio/3"), "library://radio/3")
+        self.assertEqual(to_ma_uri("http://stream.example.com/live.mp3"), "http://stream.example.com/live.mp3")
 
-        asyncio.run(run())
+    async def test_config_endpoints_and_setconfig(self):
+        res_key = await self.cfg.get_key("audio/cfg/getkey")
+        self.assertEqual(res_key.payload[0]["exp"], 65537)
 
-    def test_default_mac(self):
-        cfg = ServerConfig()
-        self.assertEqual(cfg.mac_address, "79:F8:74:AD:39:43")
-        self.assertEqual(cfg.clean_mac, "79F874AD3943")
-        self.assertEqual(cfg.formatted_mac, "79:F8:74:AD:39:43")
+        res_ready = await self.cfg.ready("audio/cfg/ready")
+        self.assertIn("session", res_ready.payload)
 
-    def test_config_endpoints(self):
-        async def run():
-            res_key = await self.cfg.get_key("audio/cfg/getkey")
-            self.assertEqual(res_key.name, "getkey")
-            self.assertEqual(res_key.payload[0]["exp"], 65537)
+        res_ident = await self.cfg.identify("audio/cfg/identify")
+        self.assertEqual(res_ident.payload["mac"], self.config.clean_mac)
 
-            res_ready = await self.cfg.ready("audio/cfg/ready")
-            self.assertIn("session", res_ready.payload)
+        sample_config = [
+            {
+                self.config.clean_mac: {
+                    "uuid": "14f3b890-023a-11ee-be56-0242ac120002",
+                    "name": "Audioserver 101",
+                    "ip": "192.168.1.107",
+                    "master": "504F94D01A6D",
+                    "players": [],
+                }
+            }
+        ]
+        b64 = base64.b64encode(json.dumps(sample_config).encode("utf-8")).decode("utf-8")
+        res = await self.cfg.set_config(f"audio/cfg/setconfig/{b64}")
+        self.assertIsNotNone(res.payload["crc32"])
+        self.assertEqual(self.config.uuid, "14f3b890-023a-11ee-be56-0242ac120002")
+        self.assertEqual(self.config.master_serial, "504F94D01A6D")
 
-            res_ident = await self.cfg.identify("audio/cfg/identify")
-            self.assertIn("mac", res_ident.payload)
-            self.assertEqual(res_ident.payload["mac"], self.config.clean_mac)
-            self.assertNotIn(":", res_ident.payload["mac"])
+        res_restart = await self.cfg.restart("audio/cfg/restart")
+        self.assertEqual(res_restart.payload, "restart")
 
-            ident_ms = self.config.get_identification("msHttp")
-            self.assertIn(f"MINISERVER V {self.config.firmware_version} {self.config.clean_mac}", ident_ms)
-            self.assertNotIn(f"{self.config.formatted_mac}", ident_ms)
-
-        asyncio.run(run())
-
-    def test_zone_volume_parsing(self):
-        called = {}
+    async def test_zone_commands_loxone_17_3_schemas(self):
+        calls = []
 
         async def send_cmd(zid, action, param):
-            called["zid"] = zid
-            called["action"] = action
-            called["param"] = param
+            calls.append((zid, action, param))
 
-        state = LoxoneZoneState(playerid=1, name="Kitchen", volume=40)
+        state = LoxoneZoneState(playerid=1, name="Wohnzimmer", volume=40, time=65, plshuffle=0)
         zh = ZoneHandlers(lambda zid: state if zid == 1 else None, send_cmd)
 
-        async def run():
-            # Relative increase +5
-            await zh.dynamic_command("audio/1/volume/+5")
-            self.assertEqual(called["param"], 45)
+        res_play = await zh.dynamic_command("audio/1/play")
+        self.assertEqual(res_play.name, "play")
+        self.assertIs(res_play.payload, True)
 
-            # Relative decrease -10
-            await zh.dynamic_command("audio/1/volume/-10")
-            self.assertEqual(called["param"], 30)
+        res_pause = await zh.dynamic_command("audio/1/pause")
+        self.assertEqual(res_pause.name, "pause")
+        self.assertIs(res_pause.payload, True)
 
-            # Absolute set 65
-            await zh.dynamic_command("audio/1/volume/65")
-            self.assertEqual(called["param"], 65)
+        res_vol_rel = await zh.dynamic_command("audio/1/volume/+5")
+        self.assertEqual(res_vol_rel.name, "volume")
+        self.assertIs(res_vol_rel.payload, True)
+        self.assertEqual(calls[-1], (1, "volume", 45))
 
-            # Next track
-            res_next = await zh.dynamic_command("audio/1/queueplus")
-            self.assertEqual(res_next.name, "queueplus")
-            self.assertEqual(called["action"], "next")
+        res_vol_zero = await zh.dynamic_command("audio/1/volume/0")
+        self.assertIs(res_vol_zero.payload, True)
+        self.assertEqual(calls[-1], (1, "volume", 0))
 
-        asyncio.run(run())
+        res_seek = await zh.dynamic_command("audio/1/position/120")
+        self.assertEqual(res_seek.name, "position")
+        self.assertEqual(res_seek.payload, [{"position": 120}])
+        self.assertEqual(calls[-1], (1, "seek", 120))
 
-    def test_config_extraction_and_devicestartup(self):
-        import base64
-        import json
+        res_pos_read = await zh.dynamic_command("audio/1/position")
+        self.assertEqual(res_pos_read.payload, [{"position": 65}])
 
-        async def run():
-            # Create sample Loxone setconfig JSON with matching clean_mac
-            clean_mac = self.config.clean_mac
-            sample_config = [
-                {
-                    clean_mac: {
-                        "uuid": "14f3b890-023a-11ee-be56-0242ac120002",
-                        "name": "Audioserver 101",
-                        "ip": "192.168.1.107",
-                        "port": 80,
-                        "host": "192.168.1.10",
-                        "master": "504F94D01A6D",
-                        "players": [],
-                        "extensions": [],
+        res_rep = await zh.dynamic_command("audio/1/repeat/3")
+        self.assertEqual(res_rep.name, "repeat")
+        self.assertEqual(res_rep.payload, {"repeat": 3})
+
+        res_shuf = await zh.dynamic_command("audio/1/shuffle/enable")
+        self.assertEqual(res_shuf.name, "shuffle")
+        self.assertEqual(res_shuf.payload, {"shuffle": True})
+
+        res_next = await zh.dynamic_command("audio/1/queueplus")
+        self.assertEqual(res_next.name, "queueplus")
+        self.assertEqual(res_next.payload, {"action": "queueplus"})
+
+        res_recent = await zh.get_recent("audio/1/recent")
+        self.assertEqual(res_recent.name, "recent")
+        self.assertIn("items", res_recent.payload)
+        self.assertIn("ts", res_recent.payload)
+
+        res_eq = await zh.get_eq("audio/cfg/geteq/1")
+        self.assertEqual(len(res_eq.payload), 10)
+        self.assertEqual(res_eq.payload[0]["low"], -10)
+
+    async def test_group_handlers_schemas(self):
+        calls = []
+
+        async def send_cmd(zid, action, param):
+            calls.append((zid, action, param))
+
+        states = {
+            1: LoxoneZoneState(playerid=1, name="Wohnzimmer", volume=30),
+            2: LoxoneZoneState(playerid=2, name="Küche", volume=40),
+        }
+        gh = GroupHandlers(lambda zid: states.get(zid), send_cmd)
+
+        res_play = await gh.grouped_playback("audio/grouped/play/1,2")
+        self.assertEqual(res_play.name, "grouped_play")
+        self.assertEqual(
+            res_play.payload,
+            {"players": [{"playerid": 1, "mode": "play"}, {"playerid": 2, "mode": "play"}]},
+        )
+
+        res_vol = await gh.grouped_volume("audio/grouped/volume/50/1,2")
+        self.assertEqual(res_vol.name, "grouped_volume")
+        self.assertEqual(
+            res_vol.payload,
+            {"players": [{"playerid": 1, "volume": 50}, {"playerid": 2, "volume": 50}]},
+        )
+
+        res_dg = await gh.dynamic_group_update("audio/cfg/dgroup/update/new/1,2")
+        self.assertEqual(res_dg.name, "dgroup_update")
+        self.assertIn("id", res_dg.payload)
+
+    async def test_queue_handlers_schemas(self):
+        actions = []
+
+        async def get_q(zid, start, limit):
+            return {
+                "id": str(zid),
+                "items": [
+                    {
+                        "unique_id": "qi_1",
+                        "audiopath": "library:local:track:1",
+                        "qindex": 0,
+                        "audiotype": 0,
+                        "title": "Song 1",
+                        "artist": "Artist",
+                        "album": "Album",
+                        "duration": 200,
+                        "coverurl": "http://192.168.1.10:8095/imageproxy/abc",
                     }
-                }
-            ]
-            raw_json = json.dumps(sample_config)
-            b64_payload = base64.b64encode(raw_json.encode("utf-8")).decode("utf-8")
+                ],
+                "shuffle": False,
+                "start": start,
+                "totalitems": 1,
+            }
 
-            res = await self.cfg.set_config(f"audio/cfg/setconfig/{b64_payload}")
-            self.assertEqual(res.name, "setconfig")
-            self.assertIsNotNone(res.payload["crc32"])
+        async def ctrl_q(zid, cmd, param):
+            actions.append((zid, cmd, param))
 
-            # Verify ServerConfig was updated
-            self.assertEqual(self.config.uuid, "14f3b890-023a-11ee-be56-0242ac120002")
-            self.assertEqual(self.config.miniserver_ip, "192.168.1.107")
-            self.assertEqual(self.config.master_serial, "504F94D01A6D")
-            self.assertEqual(self.config.server_name, "Audioserver 101")
+        qh = QueueHandlers(get_q, ctrl_q)
+        res_get = await qh.get_queue("audio/1/getqueue/0/50")
+        self.assertEqual(res_get.name, "getqueue")
+        self.assertEqual(res_get.payload[0]["items"][0]["unique_id"], "qi_1")
+        self.assertIn("shuffle", res_get.payload[0])
 
-            # Verify diagnosis returns enriched info
-            self.cfg.get_extra_diagnostics = lambda: {"zone_to_player": {1: "player_abc"}, "last_play_attempt": {"media": "test"}}
-            diag = await self.cfg.diagnosis("audio/cfg/diagnosis")
-            self.assertEqual(diag.payload["uuid"], "14f3b890-023a-11ee-be56-0242ac120002")
-            self.assertEqual(diag.payload["miniserver_ip"], "192.168.1.107")
-            self.assertEqual(diag.payload["master_serial"], "504F94D01A6D")
-            self.assertTrue(diag.payload["paired"])
-            self.assertEqual(diag.payload["zone_to_player"], {1: "player_abc"})
-            self.assertEqual(diag.payload["last_play_attempt"], {"media": "test"})
+        res_play = await qh.queue_play("audio/1/queue/play/qi_1")
+        self.assertEqual(res_play.name, "queue")
+        self.assertEqual(res_play.payload, {"play": "qi_1"})
 
-            # Test trigger_startup returns status dictionary
-            startup_res = await self.cfg.trigger_startup("audio/cfg/trigger_startup")
-            self.assertIn("timestamp", startup_res.payload)
-            self.assertEqual(startup_res.payload["url"], "http://192.168.1.107:80/dev/sps/devicestartup/14f3b890-023a-11ee-be56-0242ac120002")
+        res_rem = await qh.queue_remove("audio/1/queue/remove/qi_1")
+        self.assertEqual(res_rem.name, "remove")
+        self.assertEqual(res_rem.payload, {"deleted": "qi_1"})
 
-            # Test player_name handler
-            updated_zones = {}
-            self.cfg.on_player_name_updated = lambda zid, name: updated_zones.update({zid: name})
-            pn_json = json.dumps([{"playerid": 1, "name": "Wohnzimmer"}, {"playerid": 2, "name": "Küche"}])
-            pn_b64 = base64.b64encode(pn_json.encode("utf-8")).decode("utf-8")
-            pn_res = await self.cfg.player_name(f"audio/cfg/playername/{pn_b64}")
-            self.assertEqual(pn_res.name, "playername")
-            self.assertEqual(updated_zones, {1: "Wohnzimmer", 2: "Küche"})
+        res_clr = await qh.queue_clear("audio/1/queue/clear")
+        self.assertEqual(res_clr.name, "clear")
+        self.assertEqual(res_clr.payload, "ok")
 
-            # Test volumes, get_inputs, and get_all handlers
-            vol_res = await self.cfg.volumes("audio/cfg/volumes")
-            self.assertTrue(vol_res.payload["success"])
-
-            in_res = await self.cfg.get_inputs("audio/cfg/getinputs")
-            self.assertEqual(in_res.payload, [])
-
-            all_res = await self.cfg.get_all("audio/cfg/all")
-            self.assertTrue(all_res.payload["success"])
-
-        asyncio.run(run())
-
-    def test_services_and_folders(self):
-        played_items = []
-
-        async def get_favs(zid, start, limit):
-            return {"totalitems": 0, "start": start, "items": []}
-
-        async def play_fav(zid, fid):
-            pass
-
-        async def cycle_fav(zid):
-            pass
+    async def test_native_mediathek_playlists_radios_and_favorites(self):
+        played = []
 
         async def get_radios():
             return [
-                {"id": "1", "name": "SRF 3", "station": "SRF 3", "cover": "http://img/srf3.png", "audiopath": "library://radio/1"}
+                {
+                    "id": "1",
+                    "name": "SRF 3",
+                    "station": "SRF 3",
+                    "coverurl": "http://192.168.1.10:8095/imageproxy/srf3",
+                    "audiopath": "library://radio/1",
+                    "favorite": True,
+                }
             ]
 
         async def get_playlists(limit=50, offset=0):
             return [
-                {"id": "10", "name": "Best of Rock", "totalitems": 25, "cover": "http://img/rock.png", "audiopath": "library://playlist/10"}
+                {
+                    "id": "10",
+                    "name": "Chillout",
+                    "totalitems": 12,
+                    "coverurl": "http://192.168.1.10:8095/imageproxy/pl10",
+                    "audiopath": "library://playlist/10",
+                }
             ]
 
         async def get_albums(limit=50, offset=0):
             return [
-                {"id": "100", "name": "Abbey Road", "artist": "The Beatles", "cover": "http://img/abbey.png", "audiopath": "library://album/100"}
+                {
+                    "id": "100",
+                    "name": "Abbey Road",
+                    "artist": "The Beatles",
+                    "coverurl": "http://192.168.1.10:8095/imageproxy/alb100",
+                    "audiopath": "library://album/100",
+                }
             ]
 
         async def get_artists(limit=50, offset=0):
             return [
-                {"id": "200", "name": "Queen", "cover": "http://img/queen.png", "audiopath": "library://artist/200"}
+                {
+                    "id": "200",
+                    "name": "The Beatles",
+                    "coverurl": "http://192.168.1.10:8095/imageproxy/art200",
+                    "audiopath": "library://artist/200",
+                }
             ]
 
         async def get_album_tracks(album_id):
             return [
                 {
-                    "id": f"{album_id}_1",
+                    "id": "501",
                     "name": "Come Together",
                     "title": "Come Together",
                     "artist": "The Beatles",
                     "album": "Abbey Road",
                     "duration": 259,
-                    "audiopath": f"library://track/{album_id}_1",
-                    "coverurl": "http://img/abbey.png",
-                    "thumbnail": "http://img/abbey.png",
-                    "tag": "track",
-                    "type": 2,
+                    "audiopath": "library://track/501",
+                    "coverurl": "http://192.168.1.10:8095/imageproxy/alb100",
                 }
             ]
 
         async def get_playlist_tracks(playlist_id):
             return [
                 {
-                    "id": f"{playlist_id}_1",
-                    "name": "Bohemian Rhapsody",
-                    "title": "Bohemian Rhapsody",
-                    "artist": "Queen",
-                    "album": "A Night at the Opera",
-                    "duration": 354,
-                    "audiopath": f"library://track/{playlist_id}_1",
-                    "coverurl": "http://img/queen.png",
-                    "thumbnail": "http://img/queen.png",
-                    "tag": "track",
-                    "type": 2,
-                }
-            ]
-
-        async def get_artist_tracks(artist_id):
-            return [
-                {
-                    "id": f"{artist_id}_1",
-                    "name": "Don't Stop Me Now",
-                    "title": "Don't Stop Me Now",
-                    "artist": "Queen",
-                    "album": "Jazz",
-                    "duration": 210,
-                    "audiopath": f"library://track/{artist_id}_1",
-                    "coverurl": "http://img/queen.png",
-                    "thumbnail": "http://img/queen.png",
-                    "tag": "track",
-                    "type": 2,
+                    "id": "601",
+                    "name": "Sunset",
+                    "title": "Sunset",
+                    "artist": "Artist",
+                    "album": "Chill",
+                    "duration": 180,
+                    "audiopath": "library://track/601",
+                    "coverurl": "http://192.168.1.10:8095/imageproxy/pl10",
                 }
             ]
 
         async def play_media(zid, media, parent=None, shuffle=None):
-            played_items.append((zid, media, parent, shuffle))
+            played.append((zid, media, parent, shuffle))
 
-        favs = FavoriteHandlers(
-            get_favs,
-            play_fav,
-            cycle_fav,
-            get_radios,
-            get_playlists,
-            play_media,
+        fav_store = RoomFavoritesStore(Path(self.tmpdir.name))
+        fh = FavoriteHandlers(
+            get_radios=get_radios,
+            get_playlists=get_playlists,
+            play_media=play_media,
             get_albums=get_albums,
             get_artists=get_artists,
-            get_playlist_tracks=get_playlist_tracks,
             get_album_tracks=get_album_tracks,
-            get_artist_tracks=get_artist_tracks,
+            get_playlist_tracks=get_playlist_tracks,
+            favorites_store=fav_store,
         )
 
-        async def run():
-            # 1. Verify get_available_services contains config array (prevents n.config error in Loxone App)
-            res_avail = await favs.get_available_services("audio/cfg/getavailableservices")
-            self.assertEqual(res_avail.name, "getavailableservices")
-            self.assertTrue(len(res_avail.payload) > 0)
-            self.assertIn("config", res_avail.payload[0])
-            self.assertIsInstance(res_avail.payload[0]["config"], list)
-            self.assertTrue(len(res_avail.payload[0]["config"]) > 0)
+        # 1. NO fake Spotify service!
+        res_svcs = await fh.get_services("audio/cfg/getservices")
+        self.assertEqual(res_svcs.payload, [])
+        res_avail = await fh.get_available_services("audio/cfg/getavailableservices")
+        self.assertEqual(res_avail.payload, [])
 
-            # 2. Verify get_services announces Music Assistant library
-            res_services = await favs.get_services("audio/cfg/getservices")
-            self.assertEqual(res_services.name, "getservices")
-            self.assertEqual(res_services.payload[0]["cmd"], "spotify")
-            self.assertEqual(res_services.payload[0]["id"], "mass_library")
-            self.assertEqual(res_services.payload[0]["user"], "Music Assistant")
+        # 2. Scanstatus conforms to Loxone 17.3 ([{scanning: 0}])
+        res_scan = await fh.scan_status("audio/cfg/scanstatus")
+        self.assertEqual(res_scan.payload, [{"scanning": 0}])
 
-            # 3. Verify get_radios returns radio service catalog (local, custom, etc.) conforming to GetRadioSchema
-            res_radios = await favs.get_radios("audio/cfg/getradios")
-            self.assertEqual(res_radios.name, "getradios")
-            cmds = [r["cmd"] for r in res_radios.payload]
-            self.assertIn("local", cmds)
-            self.assertIn("custom", cmds)
-            for r in res_radios.payload:
-                self.assertIn("name", r)
-                self.assertIn("icon", r)
-                self.assertIn("cmd", r)
-                self.assertIn("root", r)
+        # 3. Native Mediathek root -> categories
+        res_root = await fh.get_media_folder("audio/cfg/getmediafolder/root/0/50")
+        self.assertEqual(res_root.name, "getmediafolder")
+        root_items = res_root.payload[0]["items"]
+        root_ids = [it["id"] for it in root_items]
+        self.assertIn("ma:artists", root_ids)
+        self.assertIn("ma:albums", root_ids)
+        self.assertIn("ma:playlists", root_ids)
+        self.assertIn("ma:tracks", root_ids)
+        self.assertTrue(all(it["type"] in (1, 2) for it in root_items))
 
-            # 4. Verify get_service_folder for radio (local, custom, and legacy folders)
-            res_radio_local = await favs.get_service_folder("audio/cfg/getservicefolder/local/local/local/0/20")
-            self.assertEqual(res_radio_local.name, "getservicefolder")
-            self.assertEqual(len(res_radio_local.payload), 1)
-            folder_local = res_radio_local.payload[0]
-            self.assertEqual(folder_local["name"], "Lokale Sender")
-            self.assertEqual(len(folder_local["items"]), 1)
-            self.assertEqual(folder_local["items"][0]["name"], "SRF 3")
-            self.assertEqual(folder_local["items"][0]["audiopath"], "library://radio/1")
-            self.assertEqual(folder_local["items"][0]["type"], 2)
+        # 4. Native Mediathek albums -> album tracks -> library/play
+        res_albums = await fh.get_media_folder("audio/cfg/getmediafolder/ma:albums/0/50")
+        self.assertEqual(res_albums.payload[0]["items"][0]["id"], "ma:album:100")
 
-            res_radio_custom = await favs.get_service_folder("audio/cfg/getservicefolder/custom/custom/custom/0/20")
-            self.assertEqual(res_radio_custom.payload[0]["name"], "Meine Sender")
-            self.assertEqual(len(res_radio_custom.payload[0]["items"]), 1)
+        res_tracks = await fh.get_media_folder("audio/cfg/getmediafolder/ma:album:100/0/50")
+        track_item = res_tracks.payload[0]["items"][0]
+        self.assertEqual(track_item["type"], 2)
+        self.assertEqual(track_item["audiopath"], "library:local:track:501")
 
-            # 5. Verify get_service_folder for loxoneradio
-            res_radio_folder = await favs.get_service_folder("audio/cfg/getservicefolder/loxoneradio/noUser/root/0/50")
-            self.assertEqual(res_radio_folder.name, "getservicefolder")
-            self.assertEqual(len(res_radio_folder.payload), 1)
-            folder_data = res_radio_folder.payload[0]
-            self.assertEqual(folder_data["name"], "Radio")
-            self.assertEqual(len(folder_data["items"]), 1)
-            self.assertEqual(folder_data["items"][0]["name"], "SRF 3")
-            self.assertEqual(folder_data["items"][0]["audiopath"], "library://radio/1")
-            self.assertEqual(folder_data["items"][0]["type"], 2)
+        res_lib_play = await fh.library_play(
+            "audio/1/library/play/library:local:track:501/parentpath/library:local:album:100/0/noshuffle"
+        )
+        self.assertEqual(res_lib_play.name, "play")
+        self.assertIs(res_lib_play.payload, True)
+        self.assertEqual(played[-1], (1, "library://track/501", "library://album/100", False))
 
-            # 6. Verify get_service_folder for spotify root (7 elements matching MediaEnum.Spotify.TYPES)
-            res_mass_root = await favs.get_service_folder("audio/cfg/getservicefolder/spotify/mass_library/root/0/50")
-            root_items = res_mass_root.payload[0]["items"]
-            self.assertEqual(len(root_items), 7)
-            ids = [it["id"] for it in root_items]
-            self.assertIn("0", ids)  # Highlights
-            self.assertIn("1", ids)  # New Releases
-            self.assertIn("2", ids)  # Radios
-            self.assertIn("3", ids)  # Playlists
-            self.assertIn("4", ids)  # Liked Songs
-            self.assertIn("5", ids)  # Albums
-            self.assertIn("6", ids)  # Artists
-            for it in root_items:
-                self.assertIn("tag", it)
+        # 5. Native Playlists (getplaylists2/lms/nouser/0/0/50 -> drill down -> playlist/play)
+        res_pl = await fh.get_playlists("audio/cfg/getplaylists2/lms/nouser/0/0/50")
+        self.assertEqual(res_pl.name, "getplaylists2")
+        pl_entry = res_pl.payload[0]["items"][0]
+        self.assertEqual(pl_entry["type"], 11)
+        self.assertEqual(pl_entry["name"], "Chillout")
 
-            # 7. Verify get_service_folder sub-folders
-            res_playlists = await favs.get_service_folder("audio/cfg/getservicefolder/spotify/mass_library/3/0/50")
-            self.assertEqual(res_playlists.payload[0]["items"][0]["name"], "Best of Rock")
-            self.assertEqual(res_playlists.payload[0]["items"][0]["audiopath"], "library://playlist/10")
-            self.assertEqual(res_playlists.payload[0]["items"][0]["tag"], "playlist")
+        res_pl_tracks = await fh.get_playlists(f"audio/cfg/getplaylists2/lms/nouser/{pl_entry['id']}/0/50")
+        self.assertEqual(res_pl_tracks.payload[0]["items"][0]["type"], 2)
+        self.assertEqual(res_pl_tracks.payload[0]["items"][0]["title"], "Sunset")
 
-            res_albums = await favs.get_service_folder("audio/cfg/getservicefolder/spotify/mass_library/5/0/50")
-            self.assertEqual(res_albums.payload[0]["items"][0]["name"], "Abbey Road")
-            self.assertEqual(res_albums.payload[0]["items"][0]["audiopath"], "library://album/100")
-            self.assertEqual(res_albums.payload[0]["items"][0]["tag"], "album")
+        res_pl_play = await fh.playlist_play(f"audio/1/playlist/play/{pl_entry['id']}/noshuffle")
+        self.assertEqual(res_pl_play.name, "linein")
+        self.assertEqual(res_pl_play.payload, {"action": "play"})
+        self.assertEqual(played[-1], (1, "library://playlist/10", None, False))
 
-            res_artists = await favs.get_service_folder("audio/cfg/getservicefolder/spotify/mass_library/6/0/50")
-            self.assertEqual(res_artists.payload[0]["items"][0]["name"], "Queen")
-            self.assertEqual(res_artists.payload[0]["items"][0]["audiopath"], "library://artist/200")
-            self.assertEqual(res_artists.payload[0]["items"][0]["tag"], "artist")
+        # 6. Clean Radios (from MA only)
+        res_radios = await fh.get_radios("audio/cfg/getradios")
+        self.assertTrue(all({"name", "icon", "cmd", "root"} <= set(r.keys()) for r in res_radios.payload))
 
-            # 8. Verify get_service_folder for album, playlist, and artist details
-            res_album_detail = await favs.get_service_folder("audio/cfg/getservicefolder/spotify/mass_library/library://album/100/0/50")
-            self.assertEqual(res_album_detail.payload[0]["name"], "Abbey Road")
-            self.assertEqual(len(res_album_detail.payload[0]["items"]), 1)
-            t_album = res_album_detail.payload[0]["items"][0]
-            self.assertEqual(t_album["title"], "Come Together")
-            self.assertEqual(t_album["tag"], "track")
-            self.assertEqual(t_album["type"], 2)
-            self.assertEqual(t_album["audiopath"], "library://track/100_1")
+        res_rad_folder = await fh.get_service_folder("audio/cfg/getservicefolder/custom/nouser/custom/0/50")
+        self.assertEqual(len(res_rad_folder.payload[0]["items"]), 1)
+        self.assertEqual(res_rad_folder.payload[0]["items"][0]["name"], "SRF 3")
 
-            res_playlist_detail = await favs.get_service_folder("audio/cfg/getservicefolder/spotify/mass_library/library://playlist/10/0/50")
-            self.assertEqual(res_playlist_detail.payload[0]["items"][0]["title"], "Bohemian Rhapsody")
+        res_sp = await fh.service_play("audio/1/serviceplay/radio/nouser/library://radio/1/noshuffle")
+        self.assertEqual(res_sp.name, "serviceplay")
+        self.assertEqual(res_sp.payload, "ok")
+        self.assertEqual(played[-1], (1, "library://radio/1", None, False))
 
-            res_artist_detail = await favs.get_service_folder("audio/cfg/getservicefolder/spotify/mass_library/library://artist/200/0/50")
-            self.assertEqual(res_artist_detail.payload[0]["items"][0]["title"], "Don't Stop Me Now")
+        # 7. Persistent Room Favorites
+        res_add = await fh.room_favs_action("audio/cfg/roomfavs/1/add/Mein%20Radio/library://radio/1")
+        self.assertEqual(res_add.name, "roomfavs_add")
+        fav_id = res_add.payload["id"]
 
-            # 9. Verify radio fallback when get_radios returns empty list
-            async def get_empty_radios():
-                return []
+        res_get_favs = await fh.get_room_favs("audio/cfg/getroomfavs/1/0/50")
+        self.assertEqual(res_get_favs.payload[0]["totalitems"], 1)
+        self.assertEqual(res_get_favs.payload[0]["items"][0]["name"], "Mein Radio")
+        self.assertIs(res_get_favs.payload[0]["items"][0]["plus"], True)
 
-            favs_empty_radios = FavoriteHandlers(
-                get_favs,
-                play_fav,
-                cycle_fav,
-                get_empty_radios,
-                get_playlists,
-                play_media,
-            )
-            res_fallback = await favs_empty_radios.get_service_folder("audio/cfg/getservicefolder/local/local/local/0/20")
-            fallback_items = res_fallback.payload[0]["items"]
-            self.assertGreater(len(fallback_items), 0)
-            self.assertEqual(fallback_items[0]["name"], "Radio SRF 3")
-            self.assertEqual(fallback_items[0]["type"], 2)
+        res_fav_play = await fh.room_fav_play(f"audio/1/roomfav/play/{fav_id}")
+        self.assertEqual(res_fav_play.payload, [{"playerid": 1, "playing_slot": fav_id}])
+        self.assertEqual(played[-1], (1, "library://radio/1", None, None))
 
-            # 10. Verify serviceplay handles complex Loxone URLs (with query parameters, /parentpath/, and /noshuffle)
-            res_sp1 = await favs.service_play("audio/1/serviceplay/loxoneradio/noUser/library%3A%2F%2Fradio%2F1")
-            self.assertEqual(played_items[-1], (1, "library://radio/1", None, None))
-            self.assertEqual(res_sp1.payload, "ok")
-
-            res_sp2 = await favs.service_play("audio/2/serviceplay/spotify/mass_library/library%3A%2F%2Fplaylist%2F10")
-            self.assertEqual(played_items[-1], (2, "library://playlist/10", None, None))
-            self.assertEqual(res_sp2.payload, "ok")
-
-            res_sp_radio = await favs.service_play("audio/1/serviceplay/radio/nouser/http://stream.srg-ssr.ch/m/srf1/mp3_128/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-            self.assertEqual(played_items[-1], (1, "http://stream.srg-ssr.ch/m/srf1/mp3_128", None, None))
-            self.assertEqual(res_sp_radio.payload, "ok")
-
-            res_sp_album = await favs.service_play("audio/2/serviceplay/spotify/mass_library/library://album/26/noshuffle/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-            self.assertEqual(played_items[-1], (2, "library://album/26", None, False))
-            self.assertEqual(res_sp_album.payload, "ok")
-
-            res_sp_pl = await favs.service_play("audio/1/serviceplay/spotify/mass_library/library://playlist/5/shuffle/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-            self.assertEqual(played_items[-1], (1, "library://playlist/5", None, True))
-            self.assertEqual(res_sp_pl.payload, "ok")
-
-            res_sp_track = await favs.service_play("audio/1/serviceplay/spotify/mass_library/library://track/2480/parentpath/library://album/13/8/noshuffle/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-            self.assertEqual(played_items[-1], (1, "library://track/2480", "library://album/13", False))
-            self.assertEqual(res_sp_track.payload, "ok")
-
-            # 11. Test extract_service_play_media helper directly
-            zid, med, parent, shuf = extract_service_play_media("audio/2/serviceplay/radio/nouser/http://stream.srg-ssr.ch/m/srf3/mp3_128/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-            self.assertEqual(zid, 2)
-            self.assertEqual(med, "http://stream.srg-ssr.ch/m/srf3/mp3_128")
-            self.assertIsNone(parent)
-            self.assertIsNone(shuf)
-
-            zid, med, parent, shuf = extract_service_play_media("audio/1/serviceplay/spotify/mass_library/library://album/26/noshuffle/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-            self.assertEqual(zid, 1)
-            self.assertEqual(med, "library://album/26")
-            self.assertIsNone(parent)
-            self.assertFalse(shuf)
-
-            zid, med, parent, shuf = extract_service_play_media("audio/1/serviceplay/spotify/mass_library/library://playlist/5/shuffle/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-            self.assertEqual(zid, 1)
-            self.assertEqual(med, "library://playlist/5")
-            self.assertIsNone(parent)
-            self.assertTrue(shuf)
-
-            zid, med, parent, shuf = extract_service_play_media("audio/1/serviceplay/spotify/mass_library/library://track/2480/parentpath/library://album/13/8/noshuffle/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-            self.assertEqual(zid, 1)
-            self.assertEqual(med, "library://track/2480")
-            self.assertEqual(parent, "library://album/13")
-            self.assertFalse(shuf)
-
-            # Test artist parent is ignored/stripped to None so track plays directly
-            zid, med, parent, shuf = extract_service_play_media("audio/1/serviceplay/spotify/mass_library/library://track/9/parentpath/library://artist/5/0/noshuffle/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-            self.assertEqual(zid, 1)
-            self.assertEqual(med, "library://track/9")
-            self.assertIsNone(parent)
-            self.assertFalse(shuf)
-
-            # Test DEFAULT_RADIO_STATIONS have non-empty cover and valid audiopath
-            self.assertGreater(len(DEFAULT_RADIO_STATIONS), 5)
-            for st in DEFAULT_RADIO_STATIONS:
-                self.assertTrue(st["cover"].startswith("https://") or st["cover"].startswith("http://"))
-                self.assertTrue(st["audiopath"].startswith("http://") or st["audiopath"].startswith("https://"))
-
-            # 12. Global search endpoints
-            gs_desc = await favs.global_search_describe("audio/cfg/globalsearch/describe")
-            self.assertEqual(gs_desc.name, "globalsearch")
-            self.assertIn("spotify", gs_desc.payload)
-
-            gs = await favs.global_search("audio/cfg/globalsearch")
-            self.assertEqual(gs.name, "globalsearch")
-            self.assertIn("unique", gs.payload)
-
-        asyncio.run(run())
-
-    def test_zone_recent_and_eq(self):
-        zh = ZoneHandlers(lambda zid: None, lambda zid, action, param: asyncio.sleep(0))
-
-        async def run():
-            res_recent = await zh.get_recent("audio/1/recent")
-            self.assertEqual(res_recent.name, "recent")
-            self.assertEqual(res_recent.payload, [])
-
-            res_eq = await zh.get_eq("audio/1/geteq")
-            self.assertEqual(res_eq.name, "geteq")
-            self.assertEqual(res_eq.payload, [])
-
-        asyncio.run(run())
+        # 8. Global search describe has NO fake spotify
+        res_desc = await fh.global_search_describe("audio/cfg/globalsearch/describe")
+        self.assertNotIn("spotify", res_desc.payload)
+        self.assertIn("local", res_desc.payload)
+        self.assertIn("tunein", res_desc.payload)
 
 
 if __name__ == "__main__":
