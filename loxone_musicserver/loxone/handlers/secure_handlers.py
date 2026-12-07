@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Match, Optional
+from typing import Any, Match, Optional
 
 from ..responses import CommandResult, build_response
 
@@ -54,17 +54,15 @@ class SecureHandlers:
                 "error": 0,
                 "public_key": public_key,
             },
-            raw=True,
         )
 
     async def info_pairing(self, command: str, payload: Optional[bytes] = None, match: Optional[Match[str]] = None) -> CommandResult:
-        is_paired = bool(self.clean_master)
         return build_response(
             command,
             "secure_infopairing",
             {
                 "command": "secure/infopairing",
-                "error": 0 if is_paired else -81,
+                "error": -81,
                 "master": self.clean_master,
                 "peers": [],
             },
@@ -83,5 +81,14 @@ class SecureHandlers:
                 "error": 0,
                 "jwt": LEGACY_JWT,
             },
-            raw=True,
+        )
+
+    async def forget(self, command: str, payload: Optional[bytes] = None, match: Optional[Match[str]] = None) -> CommandResult:
+        return build_response(
+            command,
+            "secure_forget",
+            {
+                "command": "secure/forget",
+                "error": 0,
+            },
         )

@@ -192,26 +192,44 @@ class LoxoneWebSocketNotifier:
             len(self.connections),
         )
 
+        snapshot_sent = False
+        fallback_task: Optional[asyncio.Task[None]] = None
+
+        async def _send_zone_snapshot() -> None:
+            nonlocal snapshot_sent
+            if snapshot_sent or ws.closed:
+                return
+            snapshot_sent = True
+            states = self.get_all_states()
+            for state in states:
+                try:
+                    await ws.send_str(json.dumps({"audio_event": [state.to_dict()]}))
+                except Exception:
+                    break
+
+        async def _app_snapshot_fallback() -> None:
+            try:
+                await asyncio.sleep(5.0)
+                await _send_zone_snapshot()
+            except asyncio.CancelledError:
+                pass
+
         try:
             # 1. Send identification string immediately
             greeting = self.config.get_identification(server_name)
             await ws.send_str(greeting)
 
-            # 2. If msHttp, send hw_event hardware status immediately
+            # 2. Miniserver (msHttp) receives hw_event and initial zone states immediately;
+            #    Loxone App (appHttp) is still "initializing" until secure/authenticate/ is
+            #    answered and drops earlier audio_event frames (see sonn-audio/core #469).
             if server_name == "msHttp":
                 hw_payload = json.dumps({"hw_event": self._build_hw_events()})
                 await ws.send_str(hw_payload)
+                await _send_zone_snapshot()
+            else:
+                fallback_task = asyncio.create_task(_app_snapshot_fallback())
 
-            # 3. Send current state of all zones on connect
-            states = self.get_all_states()
-            if states:
-                for state in states:
-                    try:
-                        await ws.send_str(json.dumps({"audio_event": [state.to_dict()]}))
-                    except Exception:
-                        break
-
-            # 4. Listen for incoming messages and execute commands via router
+            # 3. Listen for incoming messages and execute commands via router
             async for msg in ws:
                 if msg.type == web.WSMsgType.TEXT:
                     command = msg.data.strip()
@@ -227,9 +245,15 @@ class LoxoneWebSocketNotifier:
                             logger.warning("Error processing WS command '%s': %s", command, exc)
                             err_payload = json.dumps({"command": command, "error": str(exc)})
                             await ws.send_str(err_payload)
+                        if server_name != "msHttp" and command.lower().startswith("secure/authenticate"):
+                            if fallback_task and not fallback_task.done():
+                                fallback_task.cancel()
+                            await _send_zone_snapshot()
                 elif msg.type == web.WSMsgType.ERROR:
                     logger.warning("WS connection error on %s: %s", server_name, ws.exception())
         finally:
+            if fallback_task and not fallback_task.done():
+                fallback_task.cancel()
             self.connections.discard(entry)
             logger.info("Loxone WebSocket disconnected from %s (remaining: %d)", server_name, len(self.connections))
 

@@ -90,6 +90,7 @@ def wire_standalone_router(
     router.register_prefix("secure/infopairing", secure_handlers.info_pairing)
     router.register_prefix("secure/authenticate", secure_handlers.authenticate)
     router.register_prefix("secure/init", secure_handlers.init)
+    router.register_prefix("secure/forget", secure_handlers.forget)
 
     router.register_prefix("audio/cfg/getkey/full", config_handlers.get_key_full)
     router.register_prefix("audio/cfg/getkey", config_handlers.get_key)
@@ -105,6 +106,8 @@ def wire_standalone_router(
     router.register_prefix("audio/cfg/playername", config_handlers.player_name)
     router.register_prefix("audio/cfg/volumes", config_handlers.volumes)
     router.register_prefix("audio/cfg/getinputs", config_handlers.get_inputs)
+    router.register_prefix("audio/cfg/mac", config_handlers.mac)
+    router.register_prefix("audio/cfg/healthcheck", config_handlers.healthcheck)
     router.register_prefix("audio/cfg/all", config_handlers.get_all)
 
     # Native Mediathek, Playlists, Radios, Favorites, Search

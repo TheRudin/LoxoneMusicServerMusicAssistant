@@ -465,20 +465,47 @@ class ConfigHandlers:
             try:
                 parsed = json.loads(raw_bytes.decode("utf-8"))
                 logger.info("Received audio/cfg/playername payload: %s", parsed)
-                items = parsed if isinstance(parsed, list) else [parsed]
+                if isinstance(parsed, dict) and isinstance(parsed.get("players"), list):
+                    items = parsed["players"]
+                elif isinstance(parsed, list):
+                    items = parsed
+                else:
+                    items = [parsed]
+                names_changed = False
                 for item in items:
                     if isinstance(item, dict):
                         zone_id = item.get("playerid") or item.get("player") or item.get("id") or item.get("zone")
                         name = item.get("name")
-                        if zone_id is not None and name and self.on_player_name_updated:
-                            try:
-                                self.on_player_name_updated(int(zone_id), str(name))
-                            except Exception as e:
-                                logger.warning("Failed to update player name for zone %s: %s", zone_id, e)
+                        if zone_id is not None and str(zone_id).isdigit() and name:
+                            zid_int = int(zone_id)
+                            name_str = str(name).strip()
+                            if name_str:
+                                self.config.loxone_player_names[zid_int] = name_str
+                                names_changed = True
+                                if self.on_player_name_updated:
+                                    try:
+                                        self.on_player_name_updated(zid_int, name_str)
+                                    except Exception as e:
+                                        logger.warning("Failed to update player name for zone %s: %s", zone_id, e)
+                if names_changed:
+                    self._save_state()
             except Exception as exc:
                 logger.warning("Error parsing playername JSON: %s", exc)
 
         return build_response(command, "playername", {"success": True, "result": ""})
+
+    async def mac(self, command: str, payload: Optional[bytes] = None, match: Optional[Match[str]] = None) -> CommandResult:
+        """Handles audio/cfg/mac keep-alive query."""
+        return build_response(command, "mac", [self.config.clean_mac])
+
+    async def healthcheck(self, command: str, payload: Optional[bytes] = None, match: Optional[Match[str]] = None) -> CommandResult:
+        """Handles audio/cfg/healthcheck/... from Miniserver."""
+        return build_response(
+            command,
+            "healthcheck",
+            {"healthcheck_response": {"status": "ok"}, "command": command},
+            raw=True,
+        )
 
     async def volumes(self, command: str, payload: Optional[bytes] = None, match: Optional[Match[str]] = None) -> CommandResult:
         """Handles volume configuration queries and adjustments."""

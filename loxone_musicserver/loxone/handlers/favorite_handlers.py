@@ -934,9 +934,15 @@ class FavoriteHandlers:
         payload: Optional[bytes] = None,
         match: Optional[Match[str]] = None,
     ) -> CommandResult:
-        """Handles audio/cfg/getroomfavs/<pid>/<start>/<limit>."""
+        """Handles audio/cfg/getroomfavs/<pid|all>/<start>/<limit>."""
         parts = command.split("?")[0].strip("/").split("/")
-        zone_id = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 1
+        target = parts[3].lower() if len(parts) > 3 else ""
+        if target == "all":
+            all_zones = sorted(self.favorites_store._zones.keys())
+            results = [self.favorites_store.get(zid, 0, 50) for zid in all_zones]
+            return build_response(command, "getroomfavs", results)
+
+        zone_id = int(target) if target.isdigit() else 1
         start = int(parts[4]) if len(parts) > 4 and parts[4].isdigit() else 0
         limit = int(parts[5]) if len(parts) > 5 and parts[5].isdigit() else 50
 

@@ -41,7 +41,10 @@ class TestHandlers(unittest.IsolatedAsyncioTestCase):
         res_hello = await self.secure.hello("secure/hello/test_pub_key")
         self.assertEqual(res_hello.name, "secure_hello")
         self.assertEqual(res_hello.payload["public_key"], "test_pub_key")
-        self.assertTrue(res_hello.raw)
+        self.assertFalse(res_hello.raw)
+        parsed_hello = json.loads(serialize_result(res_hello))
+        self.assertIn("secure_hello_result", parsed_hello)
+        self.assertEqual(parsed_hello["secure_hello_result"]["command"], "secure/hello")
 
         res_hello_ts = await self.secure.hello("secure/hello/1792675208/LS0tLS1CRUdJTi/BDRVJUSUZJQ0FURS...")
         self.assertEqual(res_hello_ts.payload["public_key"], "LS0tLS1CRUdJTi/BDRVJUSUZJQ0FURS...")
@@ -49,7 +52,8 @@ class TestHandlers(unittest.IsolatedAsyncioTestCase):
 
         res_info = await self.secure.info_pairing("secure/info/pairing")
         self.assertEqual(res_info.payload["master"], "TEST_SERIAL_123")
-        self.assertEqual(res_info.payload["error"], 0)
+        self.assertEqual(res_info.payload["error"], -81)
+        self.assertTrue(res_info.raw)
 
         sec_unpaired = SecureHandlers("")
         res_unpaired = await sec_unpaired.info_pairing("secure/info/pairing")
@@ -61,7 +65,15 @@ class TestHandlers(unittest.IsolatedAsyncioTestCase):
 
         res_init = await self.secure.init("secure/init")
         self.assertEqual(res_init.name, "secure_init")
-        self.assertIn("jwt", res_init.payload)
+        self.assertFalse(res_init.raw)
+        parsed_init = json.loads(serialize_result(res_init))
+        self.assertIn("secure_init_result", parsed_init)
+        self.assertIn("jwt", parsed_init["secure_init_result"])
+
+        res_forget = await self.secure.forget("secure/forget/tok123")
+        self.assertEqual(res_forget.name, "secure_forget")
+        parsed_forget = json.loads(serialize_result(res_forget))
+        self.assertEqual(parsed_forget["secure_forget_result"]["error"], 0)
 
     def test_uri_conversions(self):
         self.assertEqual(to_loxone_library_audiopath("library://track/42"), "library:local:track:42")
@@ -100,6 +112,20 @@ class TestHandlers(unittest.IsolatedAsyncioTestCase):
 
         res_restart = await self.cfg.restart("audio/cfg/restart")
         self.assertEqual(res_restart.payload, "restart")
+
+        # Miniserver 17.3 sends playername as {"players": [{"playerid": 3, "name": "..."}]}
+        pn_b64 = base64.b64encode(
+            json.dumps({"players": [{"playerid": 3, "name": "Audio Wohnzimmer"}, {"playerid": 4, "name": "Audio Flur OG"}]}).encode("utf-8")
+        ).decode("utf-8")
+        res_pn = await self.cfg.player_name(f"audio/cfg/playername/{pn_b64}")
+        self.assertTrue(res_pn.payload["success"])
+        self.assertEqual(self.config.loxone_player_names[3], "Audio Wohnzimmer")
+        self.assertEqual(self.config.loxone_player_names[4], "Audio Flur OG")
+
+        res_hc = await self.cfg.healthcheck("audio/cfg/healthcheck/123")
+        self.assertIn("healthcheck_response", json.loads(serialize_result(res_hc)))
+        res_mac = await self.cfg.mac("audio/cfg/mac")
+        self.assertEqual(res_mac.payload, [self.config.clean_mac])
 
     async def test_zone_commands_loxone_17_3_schemas(self):
         calls = []

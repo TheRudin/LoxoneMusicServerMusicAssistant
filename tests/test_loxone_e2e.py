@@ -172,16 +172,9 @@ class TestLoxoneApp173EndToEnd(unittest.IsolatedAsyncioTestCase):
                 greeting = await ws.receive_str(timeout=3)
                 self.assertRegex(greeting, r"^LWSS V ([^ ]*) \| ~API:(.*)~ \| Session-Token: (.*)$")
 
-                # Receive initial audio_event pushes for both mapped zones
-                initial_zones = {}
-                for _ in range(2):
-                    raw = json.loads(await ws.receive_str(timeout=3))
-                    self.assertIn("audio_event", raw)
-                    ev = raw["audio_event"][0]
-                    initial_zones[ev["playerid"]] = ev
-                self.assertEqual(initial_zones[1]["name"], "Erdgeschoss Gruppe")
-                self.assertEqual(initial_zones[1]["volume"], 35)
-                self.assertEqual(initial_zones[2]["name"], "Wohnzimmer")
+                # Verify Loxone App 17.3 #469: NO audio_event before secure/authenticate/
+                with self.assertRaises(asyncio.TimeoutError):
+                    await ws.receive_str(timeout=0.25)
 
                 async def ws_cmd(cmd: str) -> dict:
                     await ws.send_str(cmd)
@@ -191,11 +184,21 @@ class TestLoxoneApp173EndToEnd(unittest.IsolatedAsyncioTestCase):
                             return msg
                     raise AssertionError(f"No response received for {cmd}")
 
-                # 3. Auth handshake
+                # 3. Auth handshake -> triggers initial audio_event zone snapshot right after authenticate!
                 key_resp = await ws_cmd("audio/cfg/getkey/full")
                 self.assertIn("BEGIN PUBLIC KEY", key_resp["getkey_result"][0]["pubkey"])
                 auth_resp = await ws_cmd("secure/authenticate/admin/enc_key/enc_tok")
                 self.assertEqual(auth_resp["authenticate_result"], "authentication successful")
+
+                initial_zones = {}
+                for _ in range(2):
+                    raw = json.loads(await ws.receive_str(timeout=3))
+                    self.assertIn("audio_event", raw)
+                    ev = raw["audio_event"][0]
+                    initial_zones[ev["playerid"]] = ev
+                self.assertEqual(initial_zones[1]["name"], "Erdgeschoss Gruppe")
+                self.assertEqual(initial_zones[1]["volume"], 35)
+                self.assertEqual(initial_zones[2]["name"], "Wohnzimmer")
 
                 # 4. Initial info fetch: NO fake Spotify!
                 svcs = await ws_cmd("audio/cfg/getservices")
@@ -262,13 +265,35 @@ class TestLoxoneApp173EndToEnd(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(tickets["local"]["tracks"]["items"][0]["name"], "Bohemian Rhapsody")
                 self.assertEqual(tickets["tunein"]["station"]["items"][0]["name"], "Radio SRF 3")
 
-            # 10. Miniserver WebSocket on msHttp port receives MINISERVER greeting + hw_event
+            # 10. Miniserver WebSocket on msHttp port receives MINISERVER greeting + hw_event + immediate zone snapshot
             async with session.ws_connect(f"ws://127.0.0.1:{self.ms_port}/", protocols=("miniserver",)) as ms_ws:
                 ms_greeting = await ms_ws.receive_str(timeout=3)
                 self.assertTrue(ms_greeting.startswith("MINISERVER V LWSS V "))
                 hw = json.loads(await ms_ws.receive_str(timeout=3))
                 self.assertIn("hw_event", hw)
                 self.assertEqual(len(hw["hw_event"]), 7)
+                ms_zones = {}
+                for _ in range(2):
+                    raw = json.loads(await ms_ws.receive_str(timeout=3))
+                    self.assertIn("audio_event", raw)
+                    ms_zones[raw["audio_event"][0]["playerid"]] = raw["audio_event"][0]
+                self.assertEqual(set(ms_zones.keys()), {1, 2})
+
+                # Miniserver pairing handshake: info/pairing (-81), wrapped secure/hello, wrapped secure/init
+                await ms_ws.send_str("secure/info/pairing")
+                p_resp = json.loads(await ms_ws.receive_str(timeout=3))
+                self.assertEqual(p_resp["command"], "secure/infopairing")
+                self.assertEqual(p_resp["error"], -81)
+
+                await ms_ws.send_str("secure/hello/1792675208/CERTDATA")
+                h_resp = json.loads(await ms_ws.receive_str(timeout=3))
+                self.assertIn("secure_hello_result", h_resp)
+                self.assertEqual(h_resp["secure_hello_result"]["public_key"], "CERTDATA")
+
+                await ms_ws.send_str("secure/init/JWT_TOKEN")
+                i_resp = json.loads(await ms_ws.receive_str(timeout=3))
+                self.assertIn("secure_init_result", i_resp)
+                self.assertIn("jwt", i_resp["secure_init_result"])
 
 
 if __name__ == "__main__":

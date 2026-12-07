@@ -1649,6 +1649,7 @@ class LoxonePlugin(PluginProvider):
         self.router.register_prefix("secure/infopairing", self.secure.info_pairing)
         self.router.register_prefix("secure/authenticate", self.secure.authenticate)
         self.router.register_prefix("secure/init", self.secure.init)
+        self.router.register_prefix("secure/forget", self.secure.forget)
 
         # Config & System
         self.router.register_prefix("audio/cfg/getkey/full", self.cfg.get_key_full)
@@ -1666,11 +1667,15 @@ class LoxonePlugin(PluginProvider):
         self.router.register_prefix("audio/cfg/playername", self.cfg.player_name)
         self.router.register_prefix("audio/cfg/volumes", self.cfg.volumes)
         self.router.register_prefix("audio/cfg/getinputs", self.cfg.get_inputs)
+        self.router.register_prefix("audio/cfg/mac", self.cfg.mac)
+        self.router.register_prefix("audio/cfg/healthcheck", self.cfg.healthcheck)
         self.router.register_prefix("audio/cfg/all", self.cfg.get_all)
 
         # Acknowledged Miniserver settings
         for setting_name in (
             "playeropts",
+            "playercfg",
+            "setasdefault",
             "speakertype",
             "groupopts",
             "presencemode",
