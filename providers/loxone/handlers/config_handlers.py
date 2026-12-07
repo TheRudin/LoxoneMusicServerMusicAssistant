@@ -74,6 +74,8 @@ class ConfigHandlers:
                 "crc32": self.current_crc32,
                 "server_name": self.config.server_name,
                 "last_startup_ping": self.config.last_startup_ping,
+                "slot_to_loxone_id": {str(k): int(v) for k, v in self.config.slot_to_loxone_id.items()},
+                "loxone_player_names": {str(k): str(v) for k, v in self.config.loxone_player_names.items()},
             }
             with open(state_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -100,6 +102,18 @@ class ConfigHandlers:
                     self.current_crc32 = str(data["crc32"])
                 if data.get("last_startup_ping"):
                     self.config.last_startup_ping = data["last_startup_ping"]
+                if isinstance(data.get("slot_to_loxone_id"), dict):
+                    self.config.slot_to_loxone_id = {
+                        int(k): int(v)
+                        for k, v in data["slot_to_loxone_id"].items()
+                        if str(k).isdigit() and str(v).isdigit()
+                    }
+                if isinstance(data.get("loxone_player_names"), dict):
+                    self.config.loxone_player_names = {
+                        int(k): str(v)
+                        for k, v in data["loxone_player_names"].items()
+                        if str(k).isdigit() and v
+                    }
                 logger.info(
                     "Loaded persisted Loxone state: uuid=%s, ms_ip=%s, master=%s, mac=%s",
                     self.config.uuid,
@@ -289,6 +303,52 @@ class ConfigHandlers:
                     name_val = section.get("name")
                     if name_val:
                         self.config.server_name = str(name_val).strip()
+
+                    # Extract Loxone Player-IDs bound to Audioserver stereo output slots (e.g. Player-ID 3 -> Slot 1)
+                    players_list = section.get("players")
+                    if isinstance(players_list, list) and players_list:
+                        slot_map: Dict[int, int] = {}
+                        names_map: Dict[int, str] = {}
+                        for idx_p, p_entry in enumerate(players_list, start=1):
+                            if not isinstance(p_entry, dict):
+                                continue
+                            raw_pid = p_entry.get("playerid") or p_entry.get("id")
+                            if raw_pid is None or not str(raw_pid).isdigit():
+                                continue
+                            lox_pid = int(raw_pid)
+                            if p_entry.get("name"):
+                                names_map[lox_pid] = str(p_entry["name"]).strip()
+
+                            # Derive stereo output slot (1-based) from output channel id (e.g. "MAC#1" -> slot 1, "MAC#3" -> slot 2)
+                            slot_num: Optional[int] = None
+                            outputs = p_entry.get("outputs")
+                            if isinstance(outputs, list):
+                                for out in outputs:
+                                    channels = out.get("channels") if isinstance(out, dict) else None
+                                    if isinstance(channels, list):
+                                        for ch in channels:
+                                            ch_id = str(ch.get("id", "")) if isinstance(ch, dict) else ""
+                                            if "#" in ch_id:
+                                                ch_num_str = ch_id.rsplit("#", 1)[-1]
+                                                if ch_num_str.isdigit() and int(ch_num_str) > 0:
+                                                    slot_num = ((int(ch_num_str) - 1) // 2) + 1
+                                                    break
+                                    if slot_num is not None:
+                                        break
+                            if slot_num is None or slot_num in slot_map:
+                                slot_num = idx_p
+                                while slot_num in slot_map:
+                                    slot_num += 1
+                            slot_map[slot_num] = lox_pid
+
+                        if slot_map:
+                            self.config.slot_to_loxone_id = slot_map
+                            self.config.loxone_player_names.update(names_map)
+                            logger.info(
+                                "Extracted Loxone player slot mapping: %s (names: %s)",
+                                slot_map,
+                                names_map,
+                            )
 
                     logger.info(
                         "Extracted Audioserver section from setconfig: uuid=%s, ms_ip=%s, master=%s, name=%s",

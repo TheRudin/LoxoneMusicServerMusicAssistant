@@ -189,7 +189,7 @@ def _collect_mappable_players(mass: Any) -> List[Any]:
             continue
         if _is_protocol_player(p):
             continue
-        if getattr(p, "hide_in_ui", False) is True:
+        if not _is_group_player(p) and getattr(p, "hide_in_ui", False) is True:
             continue
         if getattr(p, "enabled", True) is False:
             continue
@@ -572,9 +572,11 @@ class LoxonePlugin(PluginProvider):
         queue = queue or self._get_active_queue(pid)
         existing = self.zone_states.get(zid)
 
-        name = existing.name if existing and existing.name else _player_display_name(player, f"Zone {zid}")
-        if player is not None and not (existing and existing.name and existing.name != _player_display_name(player, "")):
-            name = _player_display_name(player, f"Zone {zid}")
+        name = (
+            self.server_config.loxone_player_names.get(zid)
+            or (existing.name if existing and existing.name else "")
+            or _player_display_name(player, f"Zone {zid}")
+        )
 
         vol = self._read_player_volume(player, existing.volume if existing else 30)
 
@@ -694,49 +696,57 @@ class LoxonePlugin(PluginProvider):
         new_zone_to_player: Dict[int, str] = {}
         new_player_to_zone: Dict[str, int] = {}
         assigned_pids: set[str] = set()
+        slot_map = self.server_config.slot_to_loxone_id
+
+        def _slot_to_zid(slot_idx: int) -> int:
+            return int(slot_map.get(slot_idx, slot_idx))
 
         # Step 1: Explicitly mapped zones (Speaker Groups or Players)
-        for zid in range(1, MAX_CONFIGURABLE_ZONES + 1):
-            cfg_val = self._get_val(f"zone_{zid}_player")
+        for slot_idx in range(1, MAX_CONFIGURABLE_ZONES + 1):
+            cfg_val = self._get_val(f"zone_{slot_idx}_player")
             if cfg_val and str(cfg_val).strip().lower() not in ("auto", "disabled", "none", ""):
                 cfg_pid = str(cfg_val).strip()
                 target = player_map.get(cfg_pid) or self._get_player(cfg_pid)
                 if target is not None:
+                    lox_zid = _slot_to_zid(slot_idx)
                     player_map[cfg_pid] = target
-                    new_zone_to_player[zid] = cfg_pid
-                    new_player_to_zone[cfg_pid] = zid
+                    new_zone_to_player[lox_zid] = cfg_pid
+                    new_player_to_zone[cfg_pid] = lox_zid
                     assigned_pids.add(cfg_pid)
                     LOGGER.info(
-                        "Configured Zone %d -> %s '%s' (%s)",
-                        zid,
+                        "Configured Output Slot %d (Loxone Player-ID %d) -> %s '%s' (%s)",
+                        slot_idx,
+                        lox_zid,
                         "Speaker Group" if _is_group_player(target) else "Player",
                         _player_display_name(target, cfg_pid),
                         cfg_pid,
                     )
                 else:
-                    LOGGER.warning("Configured player/group '%s' for Zone %d not found in Music Assistant", cfg_pid, zid)
+                    LOGGER.warning("Configured player/group '%s' for Zone %d not found in Music Assistant", cfg_pid, slot_idx)
 
-        # Step 2: Auto-assignment only for zones set to "auto" (default for zones 1..4)
+        # Step 2: Auto-assignment only for slots set to "auto" (default for slots 1..4)
         remaining_players = [p for p in mappable if str(getattr(p, "player_id")) not in assigned_pids]
         rem_idx = 0
-        for zid in range(1, MAX_CONFIGURABLE_ZONES + 1):
-            if zid in new_zone_to_player:
+        for slot_idx in range(1, MAX_CONFIGURABLE_ZONES + 1):
+            lox_zid = _slot_to_zid(slot_idx)
+            if lox_zid in new_zone_to_player:
                 continue
-            cfg_val = self._get_val(f"zone_{zid}_player")
-            default_mode = "auto" if zid <= 4 else "disabled"
+            cfg_val = self._get_val(f"zone_{slot_idx}_player")
+            default_mode = "auto" if slot_idx <= 4 else "disabled"
             effective = str(cfg_val).strip().lower() if cfg_val not in (None, "") else default_mode
             if effective != "auto":
                 continue
             if rem_idx < len(remaining_players):
                 p = remaining_players[rem_idx]
                 pid = str(getattr(p, "player_id"))
-                new_zone_to_player[zid] = pid
-                new_player_to_zone[pid] = zid
+                new_zone_to_player[lox_zid] = pid
+                new_player_to_zone[pid] = lox_zid
                 assigned_pids.add(pid)
                 rem_idx += 1
                 LOGGER.info(
-                    "Auto-assigned Zone %d -> %s '%s' (%s)",
-                    zid,
+                    "Auto-assigned Output Slot %d (Loxone Player-ID %d) -> %s '%s' (%s)",
+                    slot_idx,
+                    lox_zid,
                     "Speaker Group" if _is_group_player(p) else "Player",
                     _player_display_name(p, pid),
                     pid,
@@ -868,6 +878,8 @@ class LoxonePlugin(PluginProvider):
 
             return {
                 "zone_to_player": {str(k): v for k, v in self.zone_to_player.items()},
+                "slot_to_loxone_id": {str(k): v for k, v in self.server_config.slot_to_loxone_id.items()},
+                "loxone_player_names": {str(k): v for k, v in self.server_config.loxone_player_names.items()},
                 "ma_players": players_info,
                 "ma_queues": queues_info,
                 "last_play_attempt": getattr(self, "last_play_attempt", None),
@@ -1797,16 +1809,13 @@ class LoxonePlugin(PluginProvider):
                         self.server_config.miniserver_ip = str(ip_val).strip()
                 if name_val := v.get("name"):
                     self.server_config.server_name = str(name_val).strip()
-                for p_cfg in v.get("players", []) or []:
-                    if isinstance(p_cfg, dict) and p_cfg.get("id") and p_cfg.get("name"):
-                        zid = int(p_cfg["id"])
-                        if zid in self.zone_states:
-                            self.zone_states[zid].name = str(p_cfg["name"])
-                            self.notifier.notify_zone_state_changed(self.zone_states[zid])
                 LOGGER.info(
-                    "Applied Loxone config: uuid=%s, ms_ip=%s, master=%s, name=%s",
+                    "Applied Loxone config: uuid=%s, ms_ip=%s, master=%s, name=%s, slot_map=%s",
                     self.server_config.uuid,
                     self.server_config.miniserver_ip,
                     self.server_config.master_serial,
                     self.server_config.server_name,
+                    self.server_config.slot_to_loxone_id,
                 )
+                # Re-sync zone mapping so Loxone Player-IDs (e.g. 3 & 4) immediately match configured slots!
+                self._sync_zones_from_mass()

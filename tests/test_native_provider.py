@@ -301,6 +301,66 @@ class TestNativeLoxoneProvider(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res_albs.payload[0]["items"][0]["artist"], "Pink Floyd")
         self.assertIn("imageproxy/alb10", res_albs.payload[0]["items"][0]["coverurl"])
 
+    async def test_setconfig_rebinds_non_sequential_loxone_player_ids(self):
+        import base64
+
+        cfg_vals = {
+            "zone_1_player": "syncgroup_eg",
+            "zone_2_player": "sonos_wz",
+            "zone_3_player": "disabled",
+            "zone_4_player": "disabled",
+        }
+        self.mock_config.get_value.side_effect = lambda k: cfg_vals.get(k)
+
+        plugin = await setup(self.mock_mass, self.mock_manifest, self.mock_config)
+        plugin.server.start = AsyncMock()
+        plugin.server.stop = AsyncMock()
+        plugin.discovery.start = AsyncMock()
+        plugin.discovery.stop = AsyncMock()
+        await plugin.loaded_in_mass()
+
+        # Before setconfig: default slot IDs 1 & 2
+        self.assertEqual(plugin.zone_to_player, {1: "syncgroup_eg", 2: "sonos_wz"})
+
+        # Loxone Miniserver deploys setconfig where Stereo Output 1 is Player-ID 3 and Output 2 is Player-ID 4!
+        mac = plugin.server_config.clean_mac
+        setcfg_payload = [
+            {
+                mac: {
+                    "uuid": "217e0459-0236-9547-ffffed57184a04d2",
+                    "name": "Audioserver 4132",
+                    "ip": "192.168.1.107",
+                    "master": "504F94D01A6D",
+                    "players": [
+                        {
+                            "playerid": 3,
+                            "name": "Audio Wohnzimmer",
+                            "outputs": [{"channels": [{"id": f"{mac}#1"}, {"id": f"{mac}#2"}]}],
+                        },
+                        {
+                            "playerid": 4,
+                            "name": "Audio Flur OG",
+                            "outputs": [{"channels": [{"id": f"{mac}#3"}, {"id": f"{mac}#4"}]}],
+                        },
+                    ],
+                }
+            }
+        ]
+        b64 = base64.b64encode(json.dumps(setcfg_payload).encode("utf-8")).decode("utf-8")
+        await plugin.router.dispatch(f"audio/cfg/setconfig/{b64}")
+
+        # Now Zone 1 (syncgroup_eg) is bound to Loxone Player-ID 3 and Zone 2 (sonos_wz) to Player-ID 4!
+        self.assertEqual(plugin.zone_to_player, {3: "syncgroup_eg", 4: "sonos_wz"})
+        self.assertEqual(plugin.zone_states[3].name, "Audio Wohnzimmer")
+        self.assertEqual(plugin.zone_states[4].name, "Audio Flur OG")
+
+        # Loxone App command for Player-ID 3 controls syncgroup_eg!
+        res = await plugin.router.dispatch("audio/3/volume/48")
+        self.assertIs(res.payload, True)
+        self.mock_mass.players.cmd_group_volume.assert_awaited_once_with("syncgroup_eg", 48)
+
+        await plugin.unload()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -35,6 +35,8 @@ class ServerConfig:
     miniserver_ip: str = field(default_factory=lambda: os.environ.get("MINISERVER_IP", "192.168.1.107"))
     miniserver_port: int = 80
     last_startup_ping: Optional[dict] = None
+    slot_to_loxone_id: dict[int, int] = field(default_factory=dict)
+    loxone_player_names: dict[int, str] = field(default_factory=dict)
 
     # Network ports
     host: str = "0.0.0.0"
