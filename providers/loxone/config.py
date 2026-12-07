@@ -32,7 +32,7 @@ class ServerConfig:
     session_token: str = "8WahwAfULwEQce9Yu0qIE9L7QMkXFHbi0M9ch9vKcgYArPPojXHpSiNcq0fT3lqL"
     master_serial: str = ""
     uuid: str = ""
-    miniserver_ip: str = field(default_factory=lambda: os.environ.get("MINISERVER_IP", "192.168.1.107"))
+    miniserver_ip: str = field(default_factory=lambda: os.environ.get("MINISERVER_IP", ""))
     miniserver_port: int = 80
     last_startup_ping: Optional[dict] = None
     slot_to_loxone_id: dict[int, int] = field(default_factory=dict)

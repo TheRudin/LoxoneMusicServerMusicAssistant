@@ -92,7 +92,7 @@ class ConfigHandlers:
                     data = json.load(f)
                 if not self.config.uuid and data.get("uuid"):
                     self.config.uuid = str(data["uuid"])
-                if (not self.config.miniserver_ip or self.config.miniserver_ip == "192.168.1.107") and data.get("miniserver_ip"):
+                if not self.config.miniserver_ip and data.get("miniserver_ip"):
                     self.config.miniserver_ip = str(data["miniserver_ip"])
                 if not self.config.master_serial and data.get("master_serial"):
                     self.config.master_serial = str(data["master_serial"]).replace(":", "").replace("-", "").strip().upper()
@@ -130,9 +130,9 @@ class ConfigHandlers:
         uuid: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Pings Miniserver devicestartup endpoint to transition Audioserver to Online (Grün)."""
-        target_ip = (miniserver_ip or self.config.miniserver_ip or "192.168.1.107").strip()
+        target_ip = (miniserver_ip or self.config.miniserver_ip or "").strip()
         if "." not in target_ip:
-            target_ip = "192.168.1.107"
+            target_ip = ""
         target_uuid = (uuid or self.config.uuid).strip()
         port = self.config.miniserver_port or 80
 
@@ -176,28 +176,6 @@ class ConfigHandlers:
                     return result
         except Exception as exc:
             logger.warning("Miniserver devicestartup ping to %s failed: %s", url, exc)
-            fallback_ip = "192.168.1.107"
-            if target_ip != fallback_ip:
-                fallback_url = f"http://{fallback_ip}:{port}/dev/sps/devicestartup/{quote(target_uuid)}"
-                try:
-                    async with aiohttp.ClientSession() as session:
-                        async with session.get(fallback_url, timeout=aiohttp.ClientTimeout(total=3.0)) as resp:
-                            text = await resp.text()
-                            logger.info("Miniserver fallback ping to %s returned %s: %s", fallback_url, resp.status, text.strip())
-                            self.config.miniserver_ip = fallback_ip
-                            result = {
-                                "success": True,
-                                "timestamp": ts,
-                                "url": fallback_url,
-                                "status": resp.status,
-                                "response": text.strip(),
-                            }
-                            self.config.last_startup_ping = result
-                            self._save_state()
-                            return result
-                except Exception as fb_exc:
-                    logger.debug("Fallback ping to %s failed: %s", fallback_url, fb_exc)
-
             result = {
                 "success": False,
                 "timestamp": ts,

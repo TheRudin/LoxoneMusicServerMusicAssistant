@@ -1,36 +1,40 @@
 {
+  "manifest": {
+    "name": "Loxone Music Server",
+    "description": "Emulates a Loxone AudioServer / Music Server, enabling full native integration into Loxone Config, Miniserver and the Loxone App."
+  },
   "config_entries": {
     "server_name": {
       "label": "Server Name",
-      "description": "Name des emulierten Loxone AudioServers in Loxone Config und der Loxone App."
+      "description": "Name of the emulated Loxone AudioServer in Loxone Config and the Loxone App."
     },
     "miniserver_ip": {
-      "label": "Miniserver IP-Adresse",
-      "description": "IP-Adresse des Loxone Miniservers (wird beim Pairing automatisch erkannt)."
+      "label": "Miniserver IP Address",
+      "description": "IP address of the Loxone Miniserver (automatically detected during pairing)."
     },
     "listen_ip": {
-      "label": "Bind IP-Adresse",
-      "description": "Netzwerk-Interface für Loxone HTTP/WebSocket (0.0.0.0 für alle Interfaces)."
+      "label": "Bind IP Address",
+      "description": "Network interface for Loxone HTTP/WebSocket (0.0.0.0 for all interfaces)."
     },
     "app_http_port": {
       "label": "Loxone App Port (TCP)",
-      "description": "Port für Loxone App HTTP und WebSocket (Standard: 7091)."
+      "description": "Port for Loxone App HTTP and WebSocket (default: 7091)."
     },
     "ms_http_port": {
       "label": "Loxone Miniserver Port (TCP)",
-      "description": "Port für Loxone Miniserver HTTP und WebSocket (Standard: 7095)."
+      "description": "Port for Loxone Miniserver HTTP and WebSocket (default: 7095)."
     },
     "udp_discovery_port": {
       "label": "Discovery UDP Port",
-      "description": "Port für Loxone UDP-Erkennung (Standard: 7070)."
+      "description": "Port for Loxone UDP discovery (default: 7070)."
     },
     "mac_address": {
-      "label": "MAC-Adresse",
-      "description": "Feste MAC-Adresse des AudioServers für Loxone Pairing."
+      "label": "MAC Address",
+      "description": "Fixed MAC address of the AudioServer for Loxone pairing."
     },
     "miniserver_serial": {
-      "label": "Miniserver Seriennummer",
-      "description": "Seriennummer des gekoppelten Miniservers (wird automatisch erkannt)."
+      "label": "Miniserver Serial",
+      "description": "Serial number of the paired Miniserver (automatically detected)."
     }
   }
 }

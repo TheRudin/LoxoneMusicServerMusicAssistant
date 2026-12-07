@@ -1,0 +1,40 @@
+{
+  "manifest": {
+    "name": "Loxone Music Server",
+    "description": "Emuliert einen Loxone AudioServer / Music Server für die native Integration in Loxone Config, Miniserver und die Loxone App."
+  },
+  "config_entries": {
+    "server_name": {
+      "label": "Server Name",
+      "description": "Name des emulierten Loxone AudioServers in Loxone Config und der Loxone App."
+    },
+    "miniserver_ip": {
+      "label": "Miniserver IP-Adresse",
+      "description": "IP-Adresse des Loxone Miniservers (wird beim Pairing automatisch erkannt)."
+    },
+    "listen_ip": {
+      "label": "Bind IP-Adresse",
+      "description": "Netzwerk-Interface für Loxone HTTP/WebSocket (0.0.0.0 für alle Interfaces)."
+    },
+    "app_http_port": {
+      "label": "Loxone App Port (TCP)",
+      "description": "Port für Loxone App HTTP und WebSocket (Standard: 7091)."
+    },
+    "ms_http_port": {
+      "label": "Loxone Miniserver Port (TCP)",
+      "description": "Port für Loxone Miniserver HTTP und WebSocket (Standard: 7095)."
+    },
+    "udp_discovery_port": {
+      "label": "Discovery UDP Port",
+      "description": "Port für Loxone UDP-Erkennung (Standard: 7070)."
+    },
+    "mac_address": {
+      "label": "MAC-Adresse",
+      "description": "Feste MAC-Adresse des AudioServers für Loxone Pairing."
+    },
+    "miniserver_serial": {
+      "label": "Miniserver Seriennummer",
+      "description": "Seriennummer des gekoppelten Miniservers (wird automatisch erkannt)."
+    }
+  }
+}

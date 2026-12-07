@@ -11,7 +11,8 @@
     "cryptography>=41.0.0",
     "zeroconf>=0.131.0"
   ],
-  "documentation": "https://github.com/TheRudin/LoxoneMusicServerMusicAssistant",
+  "documentation": "https://github.com/TheRudin/LoxoneMusicServerMusicAssistant#readme",
+  "support_url": "https://github.com/TheRudin/LoxoneMusicServerMusicAssistant/issues",
   "multi_instance": false,
   "builtin": false,
   "icon": "speaker"

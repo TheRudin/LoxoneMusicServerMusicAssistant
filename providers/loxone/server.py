@@ -183,8 +183,8 @@ class LoxoneServer:
         # 1. Start WebSocket notifier heartbeat
         await self.notifier.start()
 
-        # 2. Load or generate self-signed TLS certificate
-        tls_ctx = get_or_create_tls_context(self.config.data_dir)
+        # 2. Load or generate self-signed TLS certificate without blocking the event loop
+        tls_ctx = await asyncio.to_thread(get_or_create_tls_context, self.config.data_dir)
 
         # 3. Start appHttp on port 7091
         app_app = self._create_app("appHttp")
