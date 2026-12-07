@@ -76,7 +76,7 @@ class TestLoxoneApp173EndToEnd(unittest.IsolatedAsyncioTestCase):
             hide_in_ui=False,
             enabled=True,
             available=True,
-            powered=True,
+            powered=False,
             playback_state="idle",
             provider=MagicMock(instance_id="sonos"),
         )
@@ -198,7 +198,11 @@ class TestLoxoneApp173EndToEnd(unittest.IsolatedAsyncioTestCase):
                     initial_zones[ev["playerid"]] = ev
                 self.assertEqual(initial_zones[1]["name"], "Erdgeschoss Gruppe")
                 self.assertEqual(initial_zones[1]["volume"], 35)
+                self.assertEqual(initial_zones[1]["power"], "on")
                 self.assertEqual(initial_zones[2]["name"], "Wohnzimmer")
+                self.assertEqual(initial_zones[2]["power"], "on")
+                self.assertEqual(initial_zones[2]["mode"], "stop")
+                self.assertEqual(initial_zones[2]["clientState"], "on")
 
                 # 4. Initial info fetch: NO fake Spotify!
                 svcs = await ws_cmd("audio/cfg/getservices")

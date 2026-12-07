@@ -156,9 +156,8 @@ class MusicAssistantZoneSync:
         playback_state = str(player.get("playback_state", "idle")).lower()
         mode = "play" if "play" in playback_state else ("pause" if "pause" in playback_state else "stop")
 
-        powered = player.get("powered", True)
-        available = player.get("available", True)
-        power_str = "offline" if not available else ("on" if powered else "off")
+        # Keep mapped zones online ("on") in Loxone App 17.3; playback state is conveyed via `mode`.
+        power_str = "on"
 
         if self._is_group_player(player) and player.get("group_volume") is not None:
             vol = player.get("group_volume")

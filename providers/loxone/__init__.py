@@ -580,11 +580,11 @@ class LoxonePlugin(PluginProvider):
 
         vol = self._read_player_volume(player, existing.volume if existing else 30)
 
-        powered = getattr(player, "powered", True) if player is not None else False
-        available = getattr(player, "available", True) if player is not None else False
-        # Keep mapped zones online in Loxone App ("off"/"on") so users can browse Mediathek/Radio
-        # and wake sleeping speakers/groups on Play instead of seeing a blocked "Gerät offline" card.
-        power = "on" if (available and powered) else "off"
+        # In Loxone's AudioServer protocol, `power` is the amplifier/zone availability state
+        # ("on" | "off" | "offline") while `mode` ("play" | "pause" | "stop") is playback state.
+        # Sending power="off" causes Loxone App 17.3 to block the zone with "Geräte sind offline"
+        # (matching sonn-audio/core buildInitialState: power='on', clientState='on').
+        power = "on"
 
         pb_raw = str(getattr(player, "playback_state", "idle") if player is not None else "idle").lower()
         if "play" in pb_raw:
