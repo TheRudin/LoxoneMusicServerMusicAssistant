@@ -582,7 +582,9 @@ class LoxonePlugin(PluginProvider):
 
         powered = getattr(player, "powered", True) if player is not None else False
         available = getattr(player, "available", True) if player is not None else False
-        power = "offline" if not available else ("on" if powered else "off")
+        # Keep mapped zones online in Loxone App ("off"/"on") so users can browse Mediathek/Radio
+        # and wake sleeping speakers/groups on Play instead of seeing a blocked "Gerät offline" card.
+        power = "on" if (available and powered) else "off"
 
         pb_raw = str(getattr(player, "playback_state", "idle") if player is not None else "idle").lower()
         if "play" in pb_raw:
@@ -666,7 +668,7 @@ class LoxonePlugin(PluginProvider):
             name=name,
             power=power,
             mode=mode,
-            clientState="on" if available else "off",
+            clientState="on",
             time=max(0, int(elapsed)),
             duration=max(0, int(duration)),
             volume=vol,
@@ -861,6 +863,22 @@ class LoxonePlugin(PluginProvider):
                     "volume": self._read_player_volume(p, 0),
                 })
 
+            raw_all_info = []
+            if hasattr(self.mass, "players") and hasattr(self.mass.players, "all_players"):
+                try:
+                    for p in self.mass.players.all_players(return_unavailable=True, return_disabled=True):
+                        raw_all_info.append({
+                            "player_id": str(getattr(p, "player_id", "")),
+                            "name": _player_display_name(p),
+                            "type": _player_type_str(p),
+                            "enabled": getattr(p, "enabled", None),
+                            "available": getattr(p, "available", None),
+                            "hide_in_ui": getattr(p, "hide_in_ui", None),
+                            "group_members": [str(m) for m in (getattr(p, "group_members", None) or [])],
+                        })
+                except Exception:
+                    pass
+
             queues_info = []
             if hasattr(self.mass, "player_queues") and self.mass.player_queues is not None:
                 try:
@@ -881,6 +899,7 @@ class LoxonePlugin(PluginProvider):
                 "slot_to_loxone_id": {str(k): v for k, v in self.server_config.slot_to_loxone_id.items()},
                 "loxone_player_names": {str(k): v for k, v in self.server_config.loxone_player_names.items()},
                 "ma_players": players_info,
+                "ma_all_players_raw": raw_all_info,
                 "ma_queues": queues_info,
                 "last_play_attempt": getattr(self, "last_play_attempt", None),
                 "last_play_error": getattr(self, "last_play_error", None),

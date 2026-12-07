@@ -249,11 +249,16 @@ class ConfigHandlers:
         )
 
     async def get_config(self, command: str, payload: Optional[bytes] = None, match: Optional[Match[str]] = None) -> CommandResult:
-        """Returns current configuration CRC32 and extensions."""
+        """Returns current configuration CRC32 and extensions.
+
+        If Loxone player slot mapping has not yet been learned from setconfig, returns
+        crc32=None so the Miniserver immediately pushes setconfig with the real Player-IDs.
+        """
+        crc = self.current_crc32 if self.config.slot_to_loxone_id else None
         return build_response(
             command,
             "getconfig",
-            {"crc32": self.current_crc32, "extensions": self.extensions},
+            {"crc32": crc, "extensions": self.extensions},
         )
 
     async def set_config(self, command: str, payload: Optional[bytes] = None, match: Optional[Match[str]] = None) -> CommandResult:
