@@ -71,7 +71,7 @@ docker restart music-assistant
 2. Klicken Sie links unten auf **Einstellungen (Settings)** ⚙️.
 3. Wählen Sie den Reiter **Plugins**.
 4. Falls **Loxone Music Server** bereits vorhanden ist: Klicken Sie auf die drei Punkte `⋮` -> **Neu laden (Reload)**. Falls noch nicht hinzugefügt: Klicken Sie auf **Plugin hinzufügen (+)** und wählen Sie **Loxone Music Server**.
-5. Wählen Sie unter **Zone Mapping** für jede Loxone-Zone (Zone 1–12) gezielt Ihre **Speaker Groups** (`[Speaker Group] ...`) oder einzelne Lautsprecher aus (nicht benötigte Zonen auf *Deaktiviert* lassen) und klicken Sie auf **Speichern**.
+5. Wählen Sie unter **Zone Mapping** für jede Loxone-Zone (Zone 1–24) gezielt Ihre **Speaker Groups** (`[Speaker Group] ...`) oder einzelne Lautsprecher aus (nicht benötigte Zonen auf *Deaktiviert* lassen) und klicken Sie auf **Speichern**.
 6. **Fertig!** Music Assistant lauscht nun sofort auf den Loxone-Ports (UDP 7070, TCP 7091, TCP 7095). Ihre Music-Assistant-Mediathek (Künstler, Alben, Titel, Playlists, Favoriten) erscheint nativ unter **Mediathek / Playlists** in Loxone, und Ihre Music-Assistant-Radiosender erscheinen unter **Radio** – ganz ohne Fake-Spotify oder fest einprogrammierte Sender.
 
 ---

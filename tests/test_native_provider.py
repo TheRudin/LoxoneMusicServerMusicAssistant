@@ -132,10 +132,13 @@ class TestNativeLoxoneProvider(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("airplay_wz", option_vals)
         self.assertNotIn("hidden_dev", option_vals)
 
-        # Zones 1..4 default auto, Zones 5..12 default disabled
+        # Zones 1..4 default auto, Zones 5..24 default disabled
         zone5 = next(e for e in entries if getattr(e, "key", "") == "zone_5_player")
         self.assertEqual(zone1.default_value, "auto")
         self.assertEqual(zone5.default_value, "disabled")
+        # Zone 24 (the maximum supported by sonn-core) is configurable too
+        zone24 = next(e for e in entries if getattr(e, "key", "") == "zone_24_player")
+        self.assertEqual(zone24.default_value, "disabled")
 
     async def test_speaker_group_mapping_and_group_volume_control(self):
         cfg_vals = {
