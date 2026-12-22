@@ -110,7 +110,7 @@ CONF_MAC_ADDRESS = "mac_address"
 CONF_MINISERVER_SERIAL = "miniserver_serial"
 CONF_MINISERVER_IP = "miniserver_ip"
 
-MAX_CONFIGURABLE_ZONES = 12
+MAX_CONFIGURABLE_ZONES = 24
 
 
 async def _maybe_await(value: Any) -> Any:
