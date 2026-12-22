@@ -139,7 +139,7 @@ class LoxoneWebSocketNotifier:
         """Constructs hardware telemetry events expected by Miniserver."""
         uptime = int(time.time() - self._start_time)
         client_id = f"{self.config.clean_mac}#1"
-        return [
+        events = [
             {"client_id": client_id, "event_id": 2005, "value": 0},
             {"client_id": client_id, "event_id": 2101, "value": 67},
             {"client_id": client_id, "event_id": 2100, "value": 0},
@@ -148,6 +148,13 @@ class LoxoneWebSocketNotifier:
             {"client_id": client_id, "event_id": 2105, "value": uptime},
             {"client_id": client_id, "event_id": 2106, "value": 56},
         ]
+        for serial in self.config.stereo_extensions or {}:
+            for channel in (1, 2):
+                events.extend(
+                    {"client_id": f"{serial}#{channel}", "event_id": event_id, "value": value}
+                    for event_id, value in ((2100, 0), (2101, 0), (2102, 0), (2103, 0), (2104, 1), (2105, uptime))
+                )
+        return events
 
     async def start(self) -> None:
         """Starts the periodic heartbeat task."""
