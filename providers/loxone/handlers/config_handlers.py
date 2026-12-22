@@ -319,6 +319,12 @@ class ConfigHandlers:
                                     if slot_num is not None:
                                         break
                             if slot_num is None or slot_num in slot_map:
+                                logger.warning(
+                                    "Loxone Player-ID %d has %s; using list order. Pin the Player-ID "
+                                    "in Zone Mapping to prevent routing changes when the list is reordered.",
+                                    lox_pid,
+                                    "no usable output channel" if slot_num is None else f"a conflicting output slot ({slot_num})",
+                                )
                                 slot_num = idx_p
                                 while slot_num in slot_map:
                                     slot_num += 1
