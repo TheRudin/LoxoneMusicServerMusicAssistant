@@ -74,6 +74,8 @@ docker restart music-assistant
 5. Wählen Sie unter **Zone Mapping** für jede Loxone-Zone (Zone 1–12) gezielt Ihre **Speaker Groups** (`[Speaker Group] ...`) oder einzelne Lautsprecher aus (nicht benötigte Zonen auf *Deaktiviert* lassen) und klicken Sie auf **Speichern**.
 6. **Fertig!** Music Assistant lauscht nun sofort auf den Loxone-Ports (UDP 7070, TCP 7091, TCP 7095). Ihre Music-Assistant-Mediathek (Künstler, Alben, Titel, Playlists, Favoriten) erscheint nativ unter **Mediathek / Playlists** in Loxone, und Ihre Music-Assistant-Radiosender erscheinen unter **Radio** – ganz ohne Fake-Spotify oder fest einprogrammierte Sender.
 
+Wenn sich die Slot-Reihenfolge nach dem Hinzufügen eines Loxone-Players ändert, tragen Sie im Feld **Loxone Player-ID** neben der jeweiligen Zone die feste ID des gewünschten Loxone-Players ein. Die IDs und Namen stehen in `loxone_player_names` unter `/audio/cfg/diagnosis` am App-HTTP-Port (standardmäßig 7091). Lassen Sie das Feld leer, um weiterhin die automatische Slot-Zuordnung zu verwenden.
+
 ---
 
 ### Schritt 3: In Loxone Config einbinden

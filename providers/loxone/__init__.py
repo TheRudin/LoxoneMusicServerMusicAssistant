@@ -328,6 +328,16 @@ def _build_config_entries(mass: Any, defaults: Optional[ServerConfig] = None) ->
                 category="Zone Mapping",
             )
         )
+        entries.append(
+            ConfigEntry(
+                key=f"zone_{zid}_loxone_id",
+                type=ConfigEntryType.STRING,
+                label=f"{label} – Loxone Player-ID",
+                description="Optionale Player-ID aus Loxone. Leer lassen für die automatische Slot-Zuordnung.",
+                required=False,
+                category="Zone Mapping",
+            )
+        )
 
     return tuple(entries)
 
@@ -704,17 +714,40 @@ class LoxonePlugin(PluginProvider):
         assigned_pids: set[str] = set()
         slot_map = self.server_config.slot_to_loxone_id
 
-        def _slot_to_zid(slot_idx: int) -> int:
-            return int(slot_map.get(slot_idx, slot_idx))
+        # Reserve pinned IDs before resolving slots so positional mappings cannot
+        # overwrite a pin after the Miniserver changes its player list.
+        pinned_ids: set[int] = set()
+        zone_ids_by_slot: Dict[int, Optional[int]] = {}
+        for slot_idx in range(1, MAX_CONFIGURABLE_ZONES + 1):
+            configured_id = self._get_val(f"zone_{slot_idx}_loxone_id")
+            value = str(configured_id).strip() if configured_id is not None else ""
+            if not value:
+                continue
+            zone_ids_by_slot[slot_idx] = None
+            if not value.isdecimal() or int(value) == 0:
+                LOGGER.warning("Invalid Loxone Player-ID for slot %d: %r", slot_idx, value)
+                continue
+            lox_zid = int(value)
+            if lox_zid in pinned_ids:
+                LOGGER.warning("Ignoring duplicate Loxone Player-ID %d in slot %d", lox_zid, slot_idx)
+                continue
+            pinned_ids.add(lox_zid)
+            zone_ids_by_slot[slot_idx] = lox_zid
+
+        for slot_idx in range(1, MAX_CONFIGURABLE_ZONES + 1):
+            if slot_idx not in zone_ids_by_slot:
+                lox_zid = slot_map.get(slot_idx, slot_idx)
+                zone_ids_by_slot[slot_idx] = None if lox_zid in pinned_ids else lox_zid
 
         # Step 1: Explicitly mapped zones (Speaker Groups or Players)
-        for slot_idx in range(1, MAX_CONFIGURABLE_ZONES + 1):
+        for slot_idx, lox_zid in sorted(zone_ids_by_slot.items()):
+            if lox_zid is None:
+                continue
             cfg_val = self._get_val(f"zone_{slot_idx}_player")
             if cfg_val and str(cfg_val).strip().lower() not in ("auto", "disabled", "none", ""):
                 cfg_pid = str(cfg_val).strip()
                 target = player_map.get(cfg_pid) or self._get_player(cfg_pid)
                 if target is not None:
-                    lox_zid = _slot_to_zid(slot_idx)
                     player_map[cfg_pid] = target
                     new_zone_to_player[lox_zid] = cfg_pid
                     new_player_to_zone[cfg_pid] = lox_zid
@@ -733,9 +766,8 @@ class LoxonePlugin(PluginProvider):
         # Step 2: Auto-assignment only for slots set to "auto" (default for slots 1..4)
         remaining_players = [p for p in mappable if str(getattr(p, "player_id")) not in assigned_pids]
         rem_idx = 0
-        for slot_idx in range(1, MAX_CONFIGURABLE_ZONES + 1):
-            lox_zid = _slot_to_zid(slot_idx)
-            if lox_zid in new_zone_to_player:
+        for slot_idx, lox_zid in sorted(zone_ids_by_slot.items()):
+            if lox_zid is None or lox_zid in new_zone_to_player:
                 continue
             cfg_val = self._get_val(f"zone_{slot_idx}_player")
             default_mode = "auto" if slot_idx <= 4 else "disabled"

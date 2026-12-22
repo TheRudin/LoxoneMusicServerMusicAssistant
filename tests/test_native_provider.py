@@ -1,5 +1,6 @@
 """Unit tests for native Music Assistant provider package (Speaker Groups, Mediathek, Radios, Diagnostics)."""
 
+import base64
 import json
 import sys
 import tempfile
@@ -136,6 +137,7 @@ class TestNativeLoxoneProvider(unittest.IsolatedAsyncioTestCase):
         zone5 = next(e for e in entries if getattr(e, "key", "") == "zone_5_player")
         self.assertEqual(zone1.default_value, "auto")
         self.assertEqual(zone5.default_value, "disabled")
+        self.assertTrue(any(e.key == "zone_1_loxone_id" for e in entries))
 
     async def test_speaker_group_mapping_and_group_volume_control(self):
         cfg_vals = {
@@ -185,6 +187,41 @@ class TestNativeLoxoneProvider(unittest.IsolatedAsyncioTestCase):
         self.mock_mass.player_queues.set_repeat.assert_awaited_once()
 
         await plugin.unload()
+
+    async def test_pinned_player_ids_survive_setconfig_reorder(self):
+        cfg_vals = {
+            "zone_1_player": "syncgroup_eg",
+            "zone_1_loxone_id": "30",
+            "zone_2_player": "disabled",
+            "zone_3_player": "sonos_kueche",
+            "zone_3_loxone_id": "20",
+            "zone_4_player": "sonos_wz",
+            "zone_4_loxone_id": "40",
+            "zone_5_player": "sonos_kueche",
+        }
+        self.mock_config.get_value.side_effect = cfg_vals.get
+        plugin = await setup(self.mock_mass, self.mock_manifest, self.mock_config)
+        plugin.server.start = AsyncMock()
+        plugin.server.stop = AsyncMock()
+        plugin.discovery.start = AsyncMock()
+        plugin.discovery.stop = AsyncMock()
+        await plugin.loaded_in_mass()
+        self.addAsyncCleanup(plugin.unload)
+
+        mac = plugin.server_config.clean_mac
+        for player_ids in ((30, 43, 20, 40), (30, 43, 18, 20, 40)):
+            payload = [{mac: {"players": [{"playerid": pid} for pid in player_ids]}}]
+            encoded = base64.b64encode(json.dumps(payload).encode()).decode()
+            with self.assertLogs("loxone.handlers.config", level="WARNING") as logs:
+                await plugin.router.dispatch(f"audio/cfg/setconfig/{encoded}")
+            self.assertTrue(any("using list order" in message for message in logs.output))
+            self.assertEqual(plugin.zone_to_player[20], "sonos_kueche")
+            self.assertEqual(plugin.zone_to_player[40], "sonos_wz")
+            self.assertNotIn(18, plugin.zone_to_player)
+
+        self.assertEqual(plugin.server_config.slot_to_loxone_id, {1: 30, 2: 43, 3: 18, 4: 20, 5: 40})
+        await plugin.router.dispatch("audio/40/volume/48")
+        self.mock_mass.players.cmd_volume_set.assert_awaited_once_with("sonos_wz", 48)
 
     async def test_music_assistant_radio_singular_controller_no_hardcoded_stations(self):
         # Empty MA radio library -> MUST return empty list (NO hardcoded Swiss/German stations!)
@@ -302,7 +339,6 @@ class TestNativeLoxoneProvider(unittest.IsolatedAsyncioTestCase):
         self.assertIn("imageproxy/alb10", res_albs.payload[0]["items"][0]["coverurl"])
 
     async def test_setconfig_rebinds_non_sequential_loxone_player_ids(self):
-        import base64
 
         cfg_vals = {
             "zone_1_player": "syncgroup_eg",
