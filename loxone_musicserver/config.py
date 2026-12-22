@@ -36,6 +36,7 @@ class ServerConfig:
     miniserver_port: int = 80
     last_startup_ping: Optional[dict] = None
     slot_to_loxone_id: dict[int, int] = field(default_factory=dict)
+    stereo_extensions: Optional[dict[str, str]] = None  # None until the project has been received
     loxone_player_names: dict[int, str] = field(default_factory=dict)
 
     # Network ports

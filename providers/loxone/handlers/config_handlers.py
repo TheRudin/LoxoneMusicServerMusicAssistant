@@ -7,9 +7,10 @@ import base64
 import binascii
 import json
 import logging
+import re
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Match, Optional
+from typing import Any, Callable, Dict, Match, Optional
 from urllib.parse import quote, unquote
 
 import aiohttp
@@ -41,9 +42,39 @@ class ConfigHandlers:
         self.on_player_name_updated = on_player_name_updated
         self.get_extra_diagnostics = get_extra_diagnostics
         self.current_crc32: Optional[str] = None
-        self.extensions: List[Any] = []
         self.raw_config: Dict[str, Any] = {}
         self._load_state()
+
+    def _learn_stereo_extensions(self, entries: Any) -> None:
+        if not isinstance(entries, list):
+            return
+        base = self.config.clean_mac
+        if not re.fullmatch(r"[0-9A-F]{12}", base):
+            return
+        extensions: dict[str, str] = {}
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            serial = str(entry.get("serial", "")).strip().replace(":", "").replace("-", "").upper()
+            if re.fullmatch(r"[0-9A-F]{12}", serial) and serial > base:
+                name = entry.get("name")
+                extensions[serial] = name.strip() if isinstance(name, str) else ""
+        self.config.stereo_extensions = extensions
+
+    @property
+    def extensions(self) -> list[dict[str, Any]]:
+        base = int(self.config.clean_mac, 16) if self.config.stereo_extensions else 0
+        return [
+            {
+                "type": 3,  # Stereo Extension
+                "subtype": 0,
+                "id": int(serial, 16) - base,
+                "mac": serial,
+                "version": self.config.firmware_version_number,
+                **({"name": name} if name else {}),
+            }
+            for serial, name in (self.config.stereo_extensions or {}).items()
+        ]
 
     def _find_server_section(self, parsed: Any) -> Optional[Dict[str, Any]]:
         """Finds the server configuration section matching clean_mac."""
@@ -76,6 +107,10 @@ class ConfigHandlers:
                 "last_startup_ping": self.config.last_startup_ping,
                 "slot_to_loxone_id": {str(k): int(v) for k, v in self.config.slot_to_loxone_id.items()},
                 "loxone_player_names": {str(k): str(v) for k, v in self.config.loxone_player_names.items()},
+                "stereo_extensions": (
+                    [{"serial": serial, "name": name} for serial, name in self.config.stereo_extensions.items()]
+                    if self.config.stereo_extensions is not None else None
+                ),
             }
             with open(state_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2)
@@ -98,6 +133,7 @@ class ConfigHandlers:
                     self.config.master_serial = str(data["master_serial"]).replace(":", "").replace("-", "").strip().upper()
                 if data.get("mac_address"):
                     self.config.mac_address = str(data["mac_address"]).strip()
+                self._learn_stereo_extensions(data.get("stereo_extensions"))
                 if not self.current_crc32 and data.get("crc32"):
                     self.current_crc32 = str(data["crc32"])
                 if data.get("last_startup_ping"):
@@ -232,7 +268,9 @@ class ConfigHandlers:
         If Loxone player slot mapping has not yet been learned from setconfig, returns
         crc32=None so the Miniserver immediately pushes setconfig with the real Player-IDs.
         """
-        crc = self.current_crc32 if self.config.slot_to_loxone_id else None
+        # Older state files have a CRC but no extension list. Request a fresh deployment.
+        has_config = self.config.slot_to_loxone_id and self.config.stereo_extensions is not None
+        crc = self.current_crc32 if has_config else None
         return build_response(
             command,
             "getconfig",
@@ -268,6 +306,9 @@ class ConfigHandlers:
                 # Extract and store device section matching this Audioserver MAC
                 section = self._find_server_section(parsed)
                 if section:
+                    self._learn_stereo_extensions(
+                        section.get("extensions", [] if self.config.stereo_extensions is None else None)
+                    )
                     uuid_val = section.get("uuid")
                     if uuid_val:
                         self.config.uuid = str(uuid_val).strip()

@@ -137,6 +137,64 @@ class TestNativeLoxoneProvider(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(zone1.default_value, "auto")
         self.assertEqual(zone5.default_value, "disabled")
 
+    async def test_deployed_stereo_extensions_are_reported_and_persisted(self):
+        from loxone.config import ServerConfig
+        from loxone.handlers.config_handlers import ConfigHandlers
+        from loxone.websocket import LoxoneWebSocketNotifier
+        from loxone_musicserver.config import ServerConfig as StandaloneConfig
+        from loxone_musicserver.loxone.handlers.config_handlers import ConfigHandlers as StandaloneHandlers
+        from loxone_musicserver.loxone.websocket import LoxoneWebSocketNotifier as StandaloneNotifier
+
+        base_mac = "AABBCCDDEEFF"
+        first = "AABBCCDDEF00"
+        second = "AABBCCDDEF01"
+        entries = [
+            {"serial": "aa:bb:cc:dd:ef:00", "name": "First"},
+            {"serial": second},
+            {"serial": base_mac},
+            {"serial": "invalid"},
+        ]
+        implementations = (
+            (ServerConfig, ConfigHandlers, LoxoneWebSocketNotifier),
+            (StandaloneConfig, StandaloneHandlers, StandaloneNotifier),
+        )
+        for config_type, handlers_type, notifier_type in implementations:
+            with self.subTest(implementation=config_type.__module__):
+                data_dir = Path(self.tmpdir.name) / config_type.__module__
+                data_dir.mkdir()
+                state = {"crc32": "old-crc", "slot_to_loxone_id": {"1": 30}}
+                (data_dir / "loxone_state.json").write_text(json.dumps(state), encoding="utf-8")
+                config = config_type(mac_address=base_mac, data_dir=data_dir)
+                handlers = handlers_type(config, MagicMock())
+                reply = await handlers.get_config("audio/cfg/getconfig")
+                self.assertIsNone(reply.payload["crc32"])
+
+                project = {base_mac: {"extensions": entries}}
+                reply = await handlers.set_config("audio/cfg/setconfig", payload=json.dumps(project).encode())
+                expected = [
+                    {"type": 3, "subtype": 0, "id": 1, "mac": first, "version": config.firmware_version_number, "name": "First"},
+                    {"type": 3, "subtype": 0, "id": 2, "mac": second, "version": config.firmware_version_number},
+                ]
+                self.assertEqual(reply.payload["extensions"], expected)
+
+                restarted = config_type(mac_address=base_mac, data_dir=data_dir)
+                handlers = handlers_type(restarted, MagicMock())
+                reply = await handlers.get_config("audio/cfg/getconfig")
+                self.assertEqual(reply.payload["extensions"], expected)
+                self.assertIsNotNone(reply.payload["crc32"])
+                notifier = notifier_type(restarted, lambda: [])
+                online_channels = {
+                    event["client_id"]
+                    for event in notifier._build_hw_events()
+                    if event["event_id"] == 2104 and event["value"] == 1
+                }
+                self.assertEqual(online_channels, {f"{mac}#{channel}" for mac in (first, second) for channel in (1, 2)})
+
+                project[base_mac]["extensions"] = []
+                await handlers.set_config("audio/cfg/setconfig", payload=json.dumps(project).encode())
+                self.assertEqual((await handlers.get_config("audio/cfg/getconfig")).payload["extensions"], [])
+                self.assertEqual({event["client_id"] for event in notifier._build_hw_events()}, {f"{base_mac}#1"})
+
     async def test_speaker_group_mapping_and_group_volume_control(self):
         cfg_vals = {
             "zone_1_player": "syncgroup_eg",
